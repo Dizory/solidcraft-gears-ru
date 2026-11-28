@@ -24,6 +24,41 @@ pub trait Host {
     fn cancelled(&mut self) -> bool;
 }
 
+// Queue preview geometry until the complete parameter set has passed validation.
+// Some compound gears validate the second wheel after preparing the first.
+#[cfg(any(target_arch = "wasm32", test))]
+struct PreviewPlan<'a> {
+    host: &'a mut dyn Host,
+    commands: Vec<(String, Value)>,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl Host for PreviewPlan<'_> {
+    fn run(&mut self, command: &str, args: Value) -> Result<Value, Failure> {
+        self.commands.push((command.to_owned(), args));
+        Ok(Value::Null)
+    }
+    fn progress(&mut self, _: f32, _: &str) {}
+    fn cancelled(&mut self) -> bool { self.host.cancelled() }
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn build_for_host(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, Failure> {
+    if host.run("plugin.preview", json!({}))?["preview"] != true {
+        return build(host, kind, params);
+    }
+    let mut plan = PreviewPlan { host, commands: Vec::new() };
+    let result = match build(&mut plan, kind, params) {
+        Err(Failure::Input(_, _)) => return Ok(json!({})),
+        other => other?,
+    };
+    for (command, args) in plan.commands {
+        if plan.host.cancelled() { return Err(Failure::Cancelled); }
+        plan.host.run(&command, args)?;
+    }
+    Ok(result)
+}
+
 fn num(params: &Value, key: &'static str, default: f64) -> Result<f64, Failure> {
     match params.get(key) {
         None | Some(Value::Null) => Ok(default),
@@ -966,7 +1001,7 @@ mod component {
             let params: Value = serde_json::from_str(&params).map_err(|e| {
                 PluginError::InvalidInput(FieldFailure { field: "params".into(), reason: format!("Некорректный JSON параметров (строка {}, столбец {})", e.line(), e.column()) })
             })?;
-            match super::build(&mut Wasm, kind, &params) {
+            match super::build_for_host(&mut Wasm, kind, &params) {
                 Ok(v) => Ok(v.to_string()),
                 Err(Failure::Input(field, reason)) => {
                     Err(PluginError::InvalidInput(FieldFailure { field: field.into(), reason }))
@@ -988,12 +1023,32 @@ mod tests {
     struct Fake(Vec<(String, Value)>);
     impl Host for Fake {
         fn run(&mut self, command: &str, args: Value) -> Result<Value, Failure> {
+            if command == "plugin.preview" { return Ok(json!({"preview": true})); }
             self.0.push((command.into(), args));
             Ok(json!({}))
         }
         fn progress(&mut self, _: f32, _: &str) {}
         fn cancelled(&mut self) -> bool {
             false
+        }
+    }
+
+    #[test]
+    fn preview_recovers_after_invalid_backlash() {
+        let mut host = Fake::default();
+        let invalid = json!({"module": 2, "backlash": 3.8});
+        assert_eq!(build_for_host(&mut host, Kind::Spur, &invalid).unwrap(), json!({}));
+        assert!(host.0.is_empty());
+        assert!(matches!(build(&mut host, Kind::Spur, &invalid), Err(Failure::Input("backlash", _))));
+
+        for kind in [Kind::Spur, Kind::Helical, Kind::Herringbone, Kind::Bevel, Kind::Worm, Kind::WormWheel,
+                     Kind::Rack, Kind::Hypoid, Kind::Internal, Kind::Planetary, Kind::Cycloidal, Kind::CycloidalDrive] {
+            let mut preview = Fake::default();
+            let mut applied = Fake::default();
+            let params = json!({"module": 2, "backlash": 0.1});
+            assert_eq!(build_for_host(&mut preview, kind, &params).unwrap(), build(&mut applied, kind, &params).unwrap());
+            assert!(!preview.0.is_empty());
+            assert_eq!(preview.0, applied.0);
         }
     }
 
