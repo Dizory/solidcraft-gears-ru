@@ -180,6 +180,10 @@ fn screw(icon: &mut Icon, x: f64, y: f64, scale: f64) {
 fn draw(name: &str) -> Icon {
     let mut icon = Icon::default();
     match name {
+        "spur-pair" => {
+            wheel(&mut icon, (40., 20.), 17., 0.70, 6., 8, TOP);
+            wheel(&mut icon, (24., 37.), 21., 0.70, 7., 9, BLUE);
+        }
         "spur" => wheel(&mut icon, (32., 26.), 26., 0.65, 11., 9, BLUE),
         "helical" | "herringbone" | "bevel" | "hypoid" => drum(
             &mut icon,
@@ -264,6 +268,7 @@ fn main() -> io::Result<()> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("package/icons");
     fs::create_dir_all(&dir)?;
     for name in [
+        "spur-pair",
         "spur",
         "helical",
         "herringbone",

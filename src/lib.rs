@@ -3,6 +3,7 @@
 //! sketches, extrudes and sweeps, so the result is an ordinary editable feature.
 
 pub mod gear;
+mod spur_pair;
 
 use gear::{BevelGear, CycloidalDrive, CycloidalGear, Hypoid, InternalGear, Mods, Planetary, Rack, SpurGear, Worm};
 use serde_json::{json, Value};
@@ -113,7 +114,12 @@ fn dialog_status(entry: &str, params: &Value) -> Value {
         Ok(result) => {
             let message = result["warnings"].as_array().into_iter().flatten()
                 .filter_map(Value::as_str).collect::<Vec<_>>().join(" ");
-            (if kind == Kind::Planetary { "sun_teeth" } else { "teeth" }, message)
+            let field = match kind {
+                Kind::Planetary => "sun_teeth",
+                Kind::SpurPair if result["warning_field"] == "mate_teeth" => "mate_teeth",
+                _ => "teeth",
+            };
+            (field, message)
         }
         Err(Failure::Input(field, reason)) => (field, input_message(entry, field, reason)),
         Err(_) => ("", "Проверка прервана".into()),
@@ -152,6 +158,7 @@ fn int(params: &Value, key: &'static str, default: u32) -> Result<u32, Failure> 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Spur,
+    SpurPair,
     Helical,
     Herringbone,
     Bevel,
@@ -169,6 +176,7 @@ impl Kind {
     pub fn from_entry(entry: &str) -> Option<Kind> {
         match entry {
             "spur" => Some(Kind::Spur),
+            "spur-pair" => Some(Kind::SpurPair),
             "helical" => Some(Kind::Helical),
             "herringbone" => Some(Kind::Herringbone),
             "bevel" => Some(Kind::Bevel),
@@ -428,6 +436,7 @@ fn crown_thinning(c: f64, z: f64, b: f64) -> f64 {
 pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, Failure> {
     let c = common(params)?;
     match kind {
+        Kind::SpurPair => spur_pair::build_pair(host, params, &c),
         Kind::Spur | Kind::Helical | Kind::WormWheel => {
             let (g, right, mut extra) = if kind == Kind::WormWheel {
                 let w = worm(params, &c)?;
@@ -1147,6 +1156,40 @@ mod tests {
         fn progress(&mut self, _: f32, _: &str) {}
         fn cancelled(&mut self) -> bool {
             false
+        }
+    }
+
+    #[test]
+    fn spur_pair_preview_places_both_bores_and_recalculates_the_driven_member() {
+        for z2 in [20, 39, 40] {
+            let params = json!({"mate_teeth":z2,"bore":8,"mate_bore":12,"thickness":9,"mate_thickness":14});
+            let mut host = Fake::default();
+            let pair = build_for_host(&mut host, Kind::SpurPair, &params).unwrap();
+            let distance = f64::from(20 + z2);
+            assert_eq!(pair["centre_distance_mm"], distance);
+            assert_eq!(pair["ratio"], f64::from(z2) / 20.);
+            let bores: Vec<_> = host.0.iter().filter(|(op,_)| op == "sketch.circle.center").collect();
+            assert_eq!(bores[0].1, json!({"center":[0.0,0.0],"diameter":8.0}));
+            assert_eq!(bores[1].1, json!({"center":[distance,0.0],"diameter":12.0}));
+            let bodies: Vec<_> = host.0.iter().filter(|(op,_)| op == "solid.extrude").collect();
+            assert_eq!(bodies.len(), 2);
+            assert_ne!(bodies[0].1["body_name"], bodies[1].1["body_name"]);
+            assert_eq!(bodies[0].1["distance"], 9.);
+            assert_eq!(bodies[1].1["distance"], 14.);
+            let fields = dialog_status("spur-pair", &params);
+            assert_eq!(fields["calc_mate_pitch_diameter_mm"]["value"], (2*z2).to_string());
+            assert_eq!(fields["notice"]["visible"], false);
+        }
+    }
+
+    #[test]
+    fn spur_pair_reports_the_offending_member_before_drawing() {
+        for (params, field) in [(json!({"mate_bore":100}), "mate_bore"), (json!({"teeth":6,"mate_teeth":100}), "teeth"),
+                                (json!({"mate_teeth":6,"teeth":100}), "mate_teeth"), (json!({"mate_thickness":0}), "mate_thickness")] {
+            let mut host = Fake::default();
+            assert!(matches!(build(&mut host, Kind::SpurPair, &params), Err(Failure::Input(key, _)) if key == field));
+            assert!(host.0.is_empty());
+            assert!(dialog_status("spur-pair", &params)[field]["hint"].is_string());
         }
     }
 

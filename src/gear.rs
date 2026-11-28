@@ -776,7 +776,7 @@ pub struct Planetary {
 /// A part's outline, placed: points in the sketch plane and its centre.
 pub type Placed = (Vec<[f64; 2]>, [f64; 2]);
 
-fn place(pts: Vec<[f64; 2]>, rot: f64, centre: [f64; 2]) -> Placed {
+pub(crate) fn place(pts: Vec<[f64; 2]>, rot: f64, centre: [f64; 2]) -> Placed {
     let (sin, cos) = rot.sin_cos();
     (pts.iter().map(|p| [p[0] * cos - p[1] * sin + centre[0], p[0] * sin + p[1] * cos + centre[1]]).collect(), centre)
 }
