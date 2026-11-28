@@ -8,8 +8,11 @@ fn main() {
     for entry in schema["runtime"]["entries"].as_array().unwrap() {
         let name = entry["name"].as_str().unwrap();
         for (key, field) in entry["input_schema"]["properties"].as_object().unwrap() {
-            let title = field["title"].as_str().unwrap();
-            let help = field["description"].as_str().filter(|s| !s.is_empty()).expect("field needs a tooltip");
+            let definition = field["$ref"].as_str().and_then(|r| r.strip_prefix("#/$defs/"))
+                .map(|key| &schema["$defs"][key]);
+            let text = |key: &str| field.get(key).or_else(|| definition.and_then(|d| d.get(key))).and_then(|v| v.as_str());
+            let title = text("title").unwrap();
+            let help = text("description").filter(|s| !s.is_empty()).expect("field needs a tooltip");
             writeln!(source, "({name:?}, {key:?}) => Some(({title:?}, {help:?})),").unwrap();
         }
     }

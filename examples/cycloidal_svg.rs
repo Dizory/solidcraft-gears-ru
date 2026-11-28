@@ -13,7 +13,7 @@ fn path(pts: &[[f64; 2]], dx: f64, dy: f64) -> String {
 fn main() {
     let g = CycloidalGear { teeth: 60, mate_teeth: 10, module: 1.0, backlash: 0.05, flank_points: 12 };
     let ((a, _), (b, _)) = g.pair().expect("pair");
-    let d = CycloidalDrive { pins: 12, pin_circle: 30.0, pin_radius: 3.0, eccentricity: 1.5, lobe_points: 60 };
+    let d = CycloidalDrive { pins: 12, pin_circle: 30.0, pin_radius: 3.0, eccentricity: 1.5, disc_clearance: 0.03, lobe_points: 60 };
     let disc: Vec<[f64; 2]> = d.disc().expect("disc").iter().map(|p| [p[0] + d.eccentricity, p[1]]).collect();
     let bore = d.housing_bore().expect("bore");
     let (dx, dy, r) = (0.0, -75.0, d.pin_circle + 5.0);

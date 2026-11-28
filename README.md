@@ -8,7 +8,9 @@
 
 Для цилиндрического колеса плагин использует делительный диаметр d = z·mₙ/cos β. У прямозубого β = 0. Для прямозубого конического колеса внешний делительный диаметр равен z·mₑ. У червяка делительный диаметр равен q·m, а тангенс угла подъёма равен числу заходов, делённому на q. Эти зависимости описаны в [ГОСТ 16532-70](https://normadocs.ru/gost_16532-70), [ГОСТ 19624-74](https://reglamentum.ru/gost/19624-74/) и [ГОСТ 19650-74](https://files.stroyinf.ru/Data/452/45222.pdf). Гипоидные и циклоидальные модели используют расчёты исходного генератора.
 
-Для установки в SolidCraft 0.51.2 скачайте `gears-0.10.9.zip` из релиза
+В версии 0.10.10 формы показывают рассчитанные размеры перед построением, включая основные диаметры, шаги и углы цилиндрических колёс, размеры шестерни рейки, венца и сателлитов. Размеры выходных отверстий циклоидального редуктора появляются при заданном числе отверстий. Для внутреннего зацепления делительные диаметры и межосевое расстояние рассчитаны для прямозубой пары без смещения. Для конического колеса средние размеры проверены по приложению 4 ГОСТ 19624-74. Червяк модели имеет прямолинейный осевой профиль и высоту ножки 1,25 модуля. Червячное колесо строится цилиндрическим, гипоидное — по приближённой геометрии, а циклоидальные модели используют собственные профили генератора. [Внутреннее зацепление, ГОСТ 19274-73](https://allgosts.ru/21/200/gost_19274-73) · [Конические передачи, ГОСТ 19624-74](https://allgosts.ru/21/200/gost_19624-74)
+
+Для установки в SolidCraft 0.51.2 скачайте `gears-0.10.10.zip` из релиза
 и выберите архив в настройках плагинов. Русская версия использует тот же идентификатор
 `gears`, поэтому при установке поверх оригинала выберите замену.
 При включённой проверке обновлений SolidCraft проверяет GitHub Releases при запуске
@@ -31,7 +33,7 @@ commands:
 | `helical` | The profile, swept along a straight line on the gear's axis with a twist |
 | `herringbone` | Two helical halves swept outwards from mid-width with opposite twists, joined |
 | `bevel` | The heel profile, swept towards the cone apex while it shrinks; the bore is cut after |
-| `worm` | The worm's section square to its axis, swept with one turn per lead; long worms in joined sections |
+| `worm` | The transverse worm section follows one native helical coil; an optional cut forms the bore |
 | `worm-wheel` | A helical gear that meshes with a `worm` |
 | `internal` | A ring with teeth on the inside: an outer circle and the toothed inner outline, extruded |
 | `planetary` | A sun, its planets and a ring, each extruded as its own body, all placed in mesh |
@@ -211,10 +213,7 @@ is `apex_distance_mm` (returned) along each gear's axis from its heel plane.
 
 The worm has a straight-sided axial profile (type ZA, Archimedean), with addendum 1 × module and
 dedendum 1.25 × module. Cut square to its axis, such a worm is a gear outline with one tooth per
-start. The plugin draws that section and sweeps it with a twist of one turn per lead, which is
-the exact thread. A SolidCraft sweep twists at most four turns, so a longer worm is built from
-sections of up to 3.5 turns. Each section starts where the last one ended, turned to match, and
-joins the body.
+start. The plugin builds the complete transverse section with a helical coil of the specified lead and hand. An optional axial cut forms the bore.
 
 The wheel is a helical gear with the same transverse module and pressure angle as the worm's
 axial ones, and a helix angle equal to the worm's lead angle, with the same hand. Its axis
@@ -432,16 +431,6 @@ MIT OR Apache-2.0).
 - Plugins can't keep data between runs yet. The `storage` capability will add that.
   There are no custom panels and no parametric re-run: changing the gear means running
   the plugin again.
-
-## Status
-
-`spur` has been run in SolidCraft 0.43.0. Every entry has been run in SolidCraft's plugin
-runtime with a host that records each command call, but the others have not yet been tried in
-the SolidCraft app itself. A crowned spur's loft through 7 sections of
-hundreds of segments each is also untested in the app. Sweeping a profile with hundreds of segments,
-with a twist or a scale, is the heaviest step. If it is slow or fails, lower `flank_points`.
-The joins between worm sections and between herringbone halves meet face to face, which is the
-case most likely to trouble a CAD kernel; if one fails, send the error.
 
 ## License
 

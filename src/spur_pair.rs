@@ -92,6 +92,12 @@ pub(super) fn build_pair(
     result["centre_distance_mm"] = json!(distance);
     result["pitch_diameter_mm"] = json!(2.0 * first.pitch);
     result["mate_pitch_diameter_mm"] = json!(2.0 * second.pitch);
+    result["base_diameter_mm"] = json!(2.0 * first.base);
+    result["mate_base_diameter_mm"] = json!(2.0 * second.base);
+    result["tip_diameter_mm"] = json!(2.0 * first.tip);
+    result["mate_tip_diameter_mm"] = json!(2.0 * second.tip);
+    result["root_diameter_mm"] = json!(2.0 * first.root);
+    result["mate_root_diameter_mm"] = json!(2.0 * second.root);
     result["ratio"] = json!(f64::from(driven.teeth) / f64::from(driver.teeth));
     result["contact_ratio"] = json!(contact_ratio);
     if host.checking_fields() {

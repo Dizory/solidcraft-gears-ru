@@ -994,6 +994,8 @@ pub struct CycloidalDrive {
     pub pin_circle: f64,
     pub pin_radius: f64,
     pub eccentricity: f64,
+    /// Normal clearance between the disc and the physical pin surface, mm.
+    pub disc_clearance: f64,
     /// Points per disc lobe.
     pub lobe_points: u32,
 }
@@ -1009,6 +1011,9 @@ impl CycloidalDrive {
         let gap = 2.0 * self.pin_circle * (PI / f64::from(self.pins)).sin();
         if !(self.pin_radius.is_finite() && self.pin_radius > 0.0 && 2.0 * self.pin_radius < 0.8 * gap) {
             return Err(("pin_diameter", format!("Чтобы цевки не соприкасались, их диаметр должен быть больше нуля и меньше {:.3} мм", 0.8 * gap)));
+        }
+        if !(self.disc_clearance.is_finite() && self.disc_clearance >= 0.0 && self.disc_clearance < self.pin_radius) {
+            return Err(("disc_clearance", "Зазор должен быть неотрицательным и меньше радиуса цевки".into()));
         }
         let e_max = self.pin_circle / f64::from(self.pins);
         if !(self.eccentricity.is_finite() && self.eccentricity > 0.0 && self.eccentricity < e_max) {
@@ -1032,7 +1037,7 @@ impl CycloidalDrive {
     /// Each lobe is a rotated copy. One lobe and its next endpoint cover all radii and edge angles.
     pub fn disc_outline(&self, single_lobe: bool) -> Result<Vec<[f64; 2]>, (&'static str, String)> {
         self.validate()?;
-        let (n, r, rr, e) = (f64::from(self.pins), self.pin_circle, self.pin_radius, self.eccentricity);
+        let (n, r, rr, e) = (f64::from(self.pins), self.pin_circle, self.pin_radius + self.disc_clearance, self.eccentricity);
         let count = (self.pins - 1) * self.lobe_points;
         let samples = if single_lobe { self.lobe_points + 1 } else { count };
         let mut pts: Vec<[f64; 2]> = (0..samples)
@@ -1726,7 +1731,7 @@ mod tests {
     }
 
     fn drive() -> CycloidalDrive {
-        CycloidalDrive { pins: 12, pin_circle: 30.0, pin_radius: 3.0, eccentricity: 1.5, lobe_points: 80 }
+        CycloidalDrive { pins: 12, pin_circle: 30.0, pin_radius: 3.0, eccentricity: 1.5, disc_clearance: 0.0, lobe_points: 80 }
     }
 
     fn dist_to_outline(poly: &[[f64; 2]], p: [f64; 2]) -> f64 {
@@ -1783,6 +1788,7 @@ mod tests {
     fn cycloidal_drive_refuses_impossible_sizes() {
         for d in [
             CycloidalDrive { pins: 2, ..drive() },
+            CycloidalDrive { disc_clearance: -0.01, ..drive() },
             CycloidalDrive { eccentricity: 3.0, ..drive() },
             CycloidalDrive { pin_radius: 7.0, ..drive() },
             CycloidalDrive { pin_circle: f64::NAN, ..drive() },

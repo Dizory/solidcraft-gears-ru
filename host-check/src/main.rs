@@ -9,7 +9,7 @@ struct Recorder { calls: Vec<(String, Value)>, log: Vec<String>, committed: bool
 
 impl PluginHost for Recorder {
     fn command_catalog(&self) -> Vec<CommandSchema> {
-        ["plugin.preview", "sketch.create", "sketch.line", "sketch.circle.center", "sketch.finish", "solid.extrude", "solid.sweep", "solid.loft"]
+        ["plugin.preview", "sketch.create", "sketch.line", "sketch.circle.center", "sketch.finish", "solid.coil", "solid.extrude", "solid.sweep", "solid.loft"]
             .iter()
             .map(|n| CommandSchema { name: n.to_string(), input_schema: json!({"type":"object"}), output_schema: json!({}), effect: if *n == "plugin.preview" { Effect::Read } else { Effect::Edit }, group: None })
             .collect()
