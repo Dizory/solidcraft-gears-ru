@@ -154,6 +154,10 @@ impl SpurGear {
     /// Closed profile, counter-clockwise, gear centred on the origin with tooth 0 on +X.
     /// The last point is not repeated; the caller closes the loop.
     pub fn profile(&self) -> Result<Vec<[f64; 2]>, (&'static str, String)> {
+        self.profile_copies(self.teeth)
+    }
+
+    pub fn profile_copies(&self, copies: u32) -> Result<Vec<[f64; 2]>, (&'static str, String)> {
         self.validate()?;
         let c = self.circles();
         let backlash = self.backlash / self.cos_helix();
@@ -186,7 +190,7 @@ impl SpurGear {
         if self.mods.root_fillet > 0.0 {
             flank = root_fillet(&flank, c.root, self.mods.root_fillet * self.module, f64::from(self.teeth))?;
         }
-        assemble(self.teeth, &flank, 0.0)
+        assemble_copies(self.teeth, &flank, 0.0, copies)
     }
 }
 
@@ -299,6 +303,10 @@ fn land(out: &mut Vec<[f64; 2]>, r: f64, a0: f64, a1: f64) {
 /// `teeth` copies of a symmetric tooth with `flank` (root to tip), the first centred at angle
 /// `rotation`, joined by tip and root lands. Counter-clockwise; last point not repeated.
 pub fn assemble(teeth: u32, flank: &[(f64, f64)], rotation: f64) -> Result<Vec<[f64; 2]>, (&'static str, String)> {
+    assemble_copies(teeth, flank, rotation, teeth)
+}
+
+fn assemble_copies(teeth: u32, flank: &[(f64, f64)], rotation: f64, copies: u32) -> Result<Vec<[f64; 2]>, (&'static str, String)> {
     let (Some(&(r_root, psi_root)), Some(&(r_tip, psi_tip))) = (flank.first(), flank.last()) else {
         return Err(("flank_points", "Недостаточно точек на боковой стороне зуба".into()));
     };
@@ -311,7 +319,7 @@ pub fn assemble(teeth: u32, flank: &[(f64, f64)], rotation: f64) -> Result<Vec<[
     }
     let pt = |r: f64, a: f64| [r * a.cos(), r * a.sin()];
     let mut out = Vec::new();
-    for k in 0..teeth {
+    for k in 0..copies {
         let th = rotation + step * f64::from(k);
         out.extend(flank.iter().map(|&(r, p)| pt(r, th - p)));
         land(&mut out, r_tip, th - psi_tip, th + psi_tip);
@@ -688,6 +696,10 @@ impl InternalGear {
 
     /// The inner (toothed) outline, counter-clockwise, with a tooth centred at angle `rotation`.
     pub fn profile(&self, rotation: f64) -> Result<Vec<[f64; 2]>, (&'static str, String)> {
+        self.profile_copies(rotation, self.teeth)
+    }
+
+    fn profile_copies(&self, rotation: f64, copies: u32) -> Result<Vec<[f64; 2]>, (&'static str, String)> {
         self.validate()?;
         let c = self.circles();
         // The spaces, as teeth of an external gear: out to the ring's root, in to its tips.
@@ -695,7 +707,7 @@ impl InternalGear {
         let half_space = (PI * self.module / 2.0 + self.backlash) / (2.0 * c.pitch);
         let flank = involute_flank(&spaces, self.pressure_angle.to_radians(), half_space, self.flank_points as usize)
             .map_err(|_| ("teeth", "Впадины между зубьями смыкаются у корня. Уменьшите угол профиля".to_string()))?;
-        assemble(self.teeth, &flank, rotation + PI / f64::from(self.teeth))
+        assemble_copies(self.teeth, &flank, rotation + PI / f64::from(self.teeth), copies)
             .map_err(|(_, r)| ("teeth", format!("Не удалось построить зубья венца: {r}")))
     }
 
@@ -800,10 +812,15 @@ impl Planetary {
 
     /// (sun, planets, ring) outlines in place. The sun has a tooth on +x and planet 0 sits on +x.
     pub fn layout(&self) -> Result<(Placed, Vec<Placed>, Placed), (&'static str, String)> {
+        self.layout_profiles(false)
+    }
+
+    pub fn layout_profiles(&self, single_tooth: bool) -> Result<(Placed, Vec<Placed>, Placed), (&'static str, String)> {
         self.validate()?;
         let (zs, zp, zr) = (f64::from(self.sun_teeth), f64::from(self.planet_teeth), f64::from(self.ring_teeth()));
-        let sun = place(self.spur(self.sun_teeth).profile()?, 0.0, [0.0, 0.0]);
-        let planet = self.spur(self.planet_teeth).profile()?;
+        let copies = |z| if single_tooth { 1 } else { z };
+        let sun = place(self.spur(self.sun_teeth).profile_copies(copies(self.sun_teeth))?, 0.0, [0.0, 0.0]);
+        let planet = self.spur(self.planet_teeth).profile_copies(copies(self.planet_teeth))?;
         let a = self.carrier_radius();
         let mut planets = Vec::new();
         let mut ring_rot = 0.0;
@@ -822,7 +839,7 @@ impl Planetary {
                 ring_rot = th - (g + 0.5) * 2.0 * PI / zr;
             }
         }
-        let ring = (self.ring().profile(ring_rot)?, [0.0, 0.0]);
+        let ring = (self.ring().profile_copies(ring_rot, copies(self.ring_teeth()))?, [0.0, 0.0]);
         Ok((sun, planets, ring))
     }
 }
@@ -920,6 +937,14 @@ impl CycloidalGear {
         let z2 = f64::from(self.mate_teeth);
         Ok(((self.profile()?, [0.0, 0.0]), place(self.mate().profile()?, PI - PI / z2, [a, 0.0])))
     }
+
+    pub fn check_pair_profiles(&self) -> Result<(), (&'static str, String)> {
+        for gear in [self, &self.mate()] {
+            gear.validate()?;
+            assemble_copies(gear.teeth, &gear.flank().0, 0.0, 1)?;
+        }
+        Ok(())
+    }
 }
 
 /// A cycloidal drive: a lobed disc (one lobe fewer than pins) rolling on an eccentric inside a
@@ -963,10 +988,16 @@ impl CycloidalDrive {
 
     /// The disc's outline about its own centre, which sits at (eccentricity, 0) when placed.
     pub fn disc(&self) -> Result<Vec<[f64; 2]>, (&'static str, String)> {
+        self.disc_outline(false)
+    }
+
+    /// Each lobe is a rotated copy. One lobe and its next endpoint cover all radii and edge angles.
+    pub fn disc_outline(&self, single_lobe: bool) -> Result<Vec<[f64; 2]>, (&'static str, String)> {
         self.validate()?;
         let (n, r, rr, e) = (f64::from(self.pins), self.pin_circle, self.pin_radius, self.eccentricity);
         let count = (self.pins - 1) * self.lobe_points;
-        let mut pts: Vec<[f64; 2]> = (0..count)
+        let samples = if single_lobe { self.lobe_points + 1 } else { count };
+        let mut pts: Vec<[f64; 2]> = (0..samples)
             .map(|i| {
                 let t = 2.0 * PI * f64::from(i) / f64::from(count);
                 let psi = ((1.0 - n) * t).sin().atan2(r / (e * n) - ((1.0 - n) * t).cos());
@@ -976,7 +1007,8 @@ impl CycloidalDrive {
         // The formula runs clockwise; keep outlines counter-clockwise.
         pts.reverse();
         // A pin too large for the lobes' curvature folds the outline over itself: refuse it.
-        for i in 0..pts.len() {
+        let edges = if single_lobe { pts.len() - 1 } else { pts.len() };
+        for i in 0..edges {
             let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
             let d = (b[1].atan2(b[0]) - a[1].atan2(a[0]) + PI).rem_euclid(2.0 * PI) - PI;
             if d <= 0.0 {

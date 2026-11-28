@@ -19,6 +19,7 @@ pub enum Failure {
 
 /// The host calls the plugin needs. Lets `build` run in native tests with a fake host.
 pub trait Host {
+    fn checking_fields(&self) -> bool { false }
     fn run(&mut self, command: &str, args: Value) -> Result<Value, Failure>;
     fn progress(&mut self, fraction: f32, message: &str);
     fn cancelled(&mut self) -> bool;
@@ -57,6 +58,42 @@ fn build_for_host(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Val
         plan.host.run(&command, args)?;
     }
     Ok(result)
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+include!(concat!(env!("OUT_DIR"), "/field_help.rs"));
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn dialog_status(entry: &str, params: &Value) -> Value {
+    struct Check;
+    impl Host for Check {
+        fn checking_fields(&self) -> bool { true }
+        fn run(&mut self, _: &str, _: Value) -> Result<Value, Failure> { Ok(Value::Null) }
+        fn progress(&mut self, _: f32, _: &str) {}
+        fn cancelled(&mut self) -> bool { false }
+    }
+    let Some(kind) = Kind::from_entry(entry) else { return json!({}); };
+    let (field, message) = match build(&mut Check, kind, params) {
+        Ok(result) => {
+            let message = result["warnings"].as_array().into_iter().flatten()
+                .filter_map(Value::as_str).collect::<Vec<_>>().join(" ");
+            (if kind == Kind::Planetary { "sun_teeth" } else { "teeth" }, message)
+        }
+        Err(Failure::Input(field, reason)) => {
+            let label = field_help(entry, field).map(|(title, _)| title.split(" (").next().unwrap_or(title)).unwrap_or("");
+            (field, if label.is_empty() || reason.starts_with(label) { reason } else { format!("{label}. {reason}") })
+        }
+        Err(_) => ("", "Проверка прервана".into()),
+    };
+    let text = if message.is_empty() { "Замечаний нет" } else { &message };
+    let mut patch = json!({"status_message": {"value": text, "enabled": false, "hint": text}});
+    if !message.is_empty() {
+        if let Some((_, help)) = field_help(entry, field) {
+            let hint = format!("{message} {help}");
+            patch[field] = json!({"hint": if hint.len() <= 1024 { &hint } else { text }});
+        }
+    }
+    patch
 }
 
 fn num(params: &Value, key: &'static str, default: f64) -> Result<f64, Failure> {
@@ -198,6 +235,7 @@ fn sketch_profile_at(
     bore: f64,
     centre: [f64; 2],
 ) -> Result<(), Failure> {
+    if host.checking_fields() { return Ok(()); }
     let mut args = json!({"plane": plane, "name": name});
     if offset != 0.0 {
         args["offset"] = json!(round(offset));
@@ -362,7 +400,8 @@ pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, F
                 return Err(Failure::Input("crowning", format!("Допустимый диапазон: 0…{:.3} мм (0.1 × модуля)", 0.1 * g.module)));
             }
             let first = SpurGear { backlash: g.backlash + crown_thinning(crown0, 0.0, thickness), ..g.clone() };
-            let pts = first.profile().map_err(profile_err)?;
+            let copies = if host.checking_fields() { 1 } else { first.teeth };
+            let pts = first.profile_copies(copies).map_err(profile_err)?;
             check_bore(c.bore, g.circles().root)?;
             let name = match kind {
                 Kind::Spur => format!("Spur gear z{} m{}", g.teeth, g.module),
@@ -384,7 +423,7 @@ pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, F
                     let z = thickness * k as f64 / (CROWN_SECTIONS - 1) as f64;
                     let sk = format!("{name} section {}", k + 1);
                     let section = SpurGear { backlash: g.backlash + crown_thinning(crowning, z, thickness), ..g.clone() };
-                    let pts = section.profile().map_err(profile_err)?;
+                    let pts = section.profile_copies(copies).map_err(profile_err)?;
                     host.progress(0.1 + 0.6 * k as f32 / CROWN_SECTIONS as f32, "sketching crowned sections");
                     sketch_profile(host, c.plane, z, &sk, &pts, c.bore)?;
                     sections.push(json!({"sketch": sk}));
@@ -628,8 +667,8 @@ pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, F
             let mut warnings = Vec::new();
             if pinion_teeth > 0 && g.teeth < pinion_teeth + g.min_difference() {
                 warnings.push(format!(
-                    "Шестерня с числом зубьев {pinion_teeth} отличается от венца всего на {} зубьев. Возможна интерференция вершин зубьев",
-                    g.min_difference()
+                    "Венец: {} зубьев, шестерня: {pinion_teeth}. Для этой проверки венцу нужно как минимум на {} зубьев больше. Возможен контакт вершин зубьев",
+                    g.teeth, g.min_difference()
                 ));
             }
             if gc.tip < gc.base {
@@ -663,7 +702,7 @@ pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, F
                 mods: Mods { shift: 0.0, ..mods(params)? },
             };
             let thickness = length(params, "thickness", 10.0)?;
-            let ((sun, _), planets, (ring, _)) = p.layout().map_err(profile_err)?;
+            let ((sun, _), planets, (ring, _)) = p.layout_profiles(host.checking_fields()).map_err(profile_err)?;
             let sun_bore = num(params, "sun_bore", 0.0)?;
             check_bore(sun_bore, p.carrier_radius() - module * f64::from(p.planet_teeth) / 2.0 - 1.25 * module)
                 .map_err(|f| match f { Failure::Input(_, r) => Failure::Input("sun_bore", r), other => other })?;
@@ -731,11 +770,15 @@ pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, F
                 _ => return Err(Failure::Input("build", "Выберите пару колёс или одно колесо".into())),
             };
             let thickness = length(params, "thickness", 6.0)?;
-            let ((gear_pts, _), (mate_pts, mate_centre)) = g.pair().map_err(profile_err)?;
             check_bore(c.bore, g.root_radius())?;
             let mate_bore = num(params, "mate_bore", 0.0)?;
             check_bore(mate_bore, g.mate().root_radius())
                 .map_err(|f| match f { Failure::Input(_, r) => Failure::Input("mate_bore", r), other => other })?;
+            if host.checking_fields() {
+                g.check_pair_profiles().map_err(profile_err)?;
+                return Ok(json!({}));
+            }
+            let ((gear_pts, _), (mate_pts, mate_centre)) = g.pair().map_err(profile_err)?;
             let name = format!("Cycloidal gear z{} m{}", g.teeth, g.module);
             let mate_name = format!("Cycloidal gear z{} m{}", g.mate_teeth, g.module);
             let mate_name = if mate_name == name { format!("{mate_name} mate") } else { mate_name };
@@ -776,8 +819,7 @@ pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, F
             };
             let thickness = length(params, "thickness", 8.0)?;
             let wall = length(params, "housing_wall", 5.0)?;
-            let disc = d.disc().map_err(profile_err)?;
-            let bore = d.housing_bore().map_err(profile_err)?;
+            let disc = d.disc_outline(host.checking_fields()).map_err(profile_err)?;
             let e = d.eccentricity;
             // The disc's smallest radius about its own centre bounds what can be cut from it.
             let inner = disc.iter().map(|p| p[0].hypot(p[1])).fold(f64::MAX, f64::min);
@@ -806,6 +848,8 @@ pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, F
                     ));
                 }
             }
+            if host.checking_fields() { return Ok(json!({})); }
+            let bore = d.housing_bore().map_err(profile_err)?;
             let tag = format!("{} pins", d.pins);
             let disc_name = format!("Cycloid disc {tag}");
             let housing_name = format!("Pin housing {tag}");
@@ -969,7 +1013,7 @@ fn round(x: f64) -> f64 {
 
 #[cfg(target_arch = "wasm32")]
 mod component {
-    wit_bindgen::generate!({ world: "command-plugin", path: "wit" });
+    wit_bindgen::generate!({ world: "command-dialog-plugin", path: "wit" });
 
     use super::{Failure, Host};
     use craft::plugin::types::{FieldFailure, PluginError};
@@ -993,6 +1037,14 @@ mod component {
     }
 
     struct Plugin;
+    impl exports::craft::plugin::dialog_provider::Guest for Plugin {
+        fn update_fields(entry: String, values: String) -> Result<String, PluginError> {
+            let params: Value = serde_json::from_str(&values).map_err(|_| PluginError::InvalidInput(
+                FieldFailure { field: "params".into(), reason: "Проверьте формат параметров".into() }
+            ))?;
+            Ok(super::dialog_status(&entry, &params).to_string())
+        }
+    }
     impl exports::craft::plugin::entry::Guest for Plugin {
         fn execute(entry: String, params: String) -> Result<String, PluginError> {
             let Some(kind) = super::Kind::from_entry(&entry) else {
@@ -1031,6 +1083,17 @@ mod tests {
         fn cancelled(&mut self) -> bool {
             false
         }
+    }
+
+    #[test]
+    fn status_recovers_without_overwriting_edited_inputs() {
+        let params = json!({"module": 2.0, "backlash": 3.8});
+        let bad = dialog_status("spur", &params);
+        assert_eq!(bad["backlash"].as_object().unwrap().keys().collect::<Vec<_>>(), ["hint"]);
+        assert!(bad["status_message"]["value"].as_str().unwrap().contains("Боковой зазор"));
+        assert_eq!(bad["status_message"]["enabled"], false);
+        assert_eq!(dialog_status("spur", &json!({"backlash": 0.1}))["status_message"]["value"], "Замечаний нет");
+        assert!(dialog_status("spur", &json!({"teeth": 10}))["status_message"]["value"].as_str().unwrap().contains("подрезания"));
     }
 
     #[test]
