@@ -77,6 +77,19 @@ fn dialog_status(entry: &str, params: &Value) -> Value {
     let invalid = calculation.is_err();
     let data = calculation.as_ref().ok();
     let mut patch = json!({});
+    if matches!(kind, Kind::Spur | Kind::Helical | Kind::Herringbone) {
+        let mode = params["dimension_mode"].as_str().unwrap_or("module");
+        let by_diameter = mode == "diameter";
+        patch["pitch_input"] = json!({"visible": by_diameter});
+        patch["module"] = json!({"visible": !by_diameter});
+        if kind == Kind::Spur {
+            let by_pins = mode == "pins";
+            for key in ["roller_diameter", "over_rollers"] {
+                patch[key] = json!({"visible": by_pins});
+            }
+            patch["profile_shift"] = json!({"visible": !by_pins});
+        }
+    }
     for key in calculated_fields(entry) {
         let value = data.and_then(|v| v.get(*key)).and_then(Value::as_f64)
             .map(|v| round(v).to_string().replace('.', ",")).unwrap_or_else(|| "—".into());
@@ -112,7 +125,7 @@ fn dialog_status(entry: &str, params: &Value) -> Value {
     if !message.is_empty() {
         if let Some((_, help)) = field_help(entry, field) {
             let hint = format!("{message} {help}");
-            patch[field] = json!({"hint": if hint.len() <= 1024 { &hint } else { text }});
+            patch[field]["hint"] = json!(if hint.len() <= 1024 { &hint } else { text });
         }
     }
     patch
@@ -318,7 +331,7 @@ fn mods(params: &Value) -> Result<Mods, Failure> {
 }
 
 fn cylindrical_gear(params: &Value, c: &Common, helix_angle: f64) -> Result<SpurGear, Failure> {
-    Ok(SpurGear {
+    let mut gear = SpurGear {
         teeth: int(params, "teeth", 20)?,
         module: num(params, "module", 2.0)?,
         pressure_angle: num(params, "pressure_angle", 20.0)?,
@@ -326,7 +339,29 @@ fn cylindrical_gear(params: &Value, c: &Common, helix_angle: f64) -> Result<Spur
         backlash: c.backlash,
         flank_points: c.flank_points,
         mods: mods(params)?,
-    })
+    };
+    match params["dimension_mode"].as_str().unwrap_or("module") {
+        "module" => {}
+        "diameter" => {
+            let diameter = num(params, "pitch_input", 40.0)?;
+            gear.module = diameter * helix_angle.to_radians().cos() / f64::from(gear.teeth);
+            if !(0.1..=50.0).contains(&gear.module) {
+                return Err(Failure::Input("pitch_input", "При таком диаметре и числе зубьев модуль выходит за диапазон 0,1…50 мм".into()));
+            }
+        }
+        "pins" if helix_angle == 0.0 => {
+            gear.mods.shift = 0.0;
+            gear.validate().map_err(profile_err)?;
+            let pin = num(params, "roller_diameter", 3.4)?;
+            let span = num(params, "over_rollers", 44.5882)?;
+            if gear.mods.root_fillet != 0.0 || gear.mods.tip_relief != 0.0 || num(params, "crowning", 0.0)? != 0.0 {
+                return Err(Failure::Input("over_rollers", "Для измерения по роликам задайте нулевые дополнительные скругление, фланкирование и бочкообразность".into()));
+            }
+            gear.set_over_pins(pin, span).map_err(profile_err)?;
+        }
+        _ => return Err(Failure::Input("dimension_mode", "Выберите доступный способ задания колеса".into())),
+    }
+    Ok(gear)
 }
 
 fn helix(params: &Value) -> Result<f64, Failure> {
@@ -361,8 +396,8 @@ fn describe(g: &SpurGear, name: &str) -> Value {
             )]
         } else { vec![] },
     });
+    out["profile_shift"] = json!(g.mods.shift);
     if g.mods != Mods::default() {
-        out["profile_shift"] = json!(g.mods.shift);
         out["root_fillet_mm"] = json!(g.mods.root_fillet * g.module);
         out["tip_relief_mm"] = json!(g.mods.tip_relief);
     }
@@ -1127,6 +1162,27 @@ mod tests {
         let warning = dialog_status("spur", &json!({"teeth": 10}));
         assert_eq!(warning["check_warn"]["visible"], true);
         assert!(warning["check_warn"]["hint"].as_str().unwrap().contains("подрезания"));
+    }
+
+    #[test]
+    fn gear_dimension_inputs_drive_the_built_profile() {
+        for (kind, beta) in [(Kind::Spur, 0.0_f64), (Kind::Helical, 30.0), (Kind::Herringbone, 30.0)] {
+            let params = json!({"dimension_mode":"diameter","pitch_input":60,"teeth":20,"helix_angle":beta,"module":2});
+            let result = build(&mut Fake::default(), kind, &params).unwrap();
+            assert!((result["pitch_diameter_mm"].as_f64().unwrap() - 60.0).abs() < 1e-8);
+            assert!((result["module_mm"].as_f64().unwrap() - 3.0 * beta.to_radians().cos()).abs() < 1e-8);
+        }
+        // KHK's rounded 20-tooth reference and an odd-tooth case with explicit thinning.
+        for (z, span, backlash, shift) in [(20, 22.2941, 0.0, 0.0), (21, 23.41490634, 0.03, 0.15)] {
+            let p = json!({"dimension_mode":"pins","module":1,"teeth":z,"pressure_angle":20,
+                "roller_diameter":1.7,"over_rollers":span,"backlash":backlash,"profile_shift":0.8});
+            let result = build(&mut Fake::default(), Kind::Spur, &p).unwrap();
+            assert!((result["profile_shift"].as_f64().unwrap() - shift).abs() < 0.0001);
+            assert!((result["tip_diameter_mm"].as_f64().unwrap() - (f64::from(z) + 2.0 * (1.0 + shift))).abs() < 0.0002);
+        }
+        let bad = dialog_status("spur", &json!({"dimension_mode":"pins","over_rollers":1}));
+        assert_eq!(bad["check_error"]["visible"], true);
+        assert_eq!(bad["over_rollers"]["visible"], true);
     }
 
     #[test]

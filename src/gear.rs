@@ -74,6 +74,36 @@ fn inv(alpha: f64) -> f64 {
 }
 
 impl SpurGear {
+    /// Invert the theoretical external spur gear measurement (KHK, over-pins table 2).
+    /// Tooth thinning for backlash is measured on the reference circle.
+    pub fn set_over_pins(&mut self, pin: f64, span: f64) -> Result<(), (&'static str, String)> {
+        let z = f64::from(self.teeth);
+        let alpha = self.pressure_angle.to_radians();
+        let base = self.circles().base;
+        let chord = if self.teeth % 2 == 0 { 1.0 } else { (PI / (2.0 * z)).cos() };
+        let centre = (span - pin) / (2.0 * chord);
+        if !(pin > 0.0 && centre > base) {
+            return Err(("over_rollers", "Проверьте размер по двум роликам и их диаметр: центры роликов должны лежать вне основной окружности".into()));
+        }
+        let phi = (base / centre).acos();
+        let shift = (z * (inv(phi) - inv(alpha) - pin / (2.0 * base)) + PI / 2.0 + self.backlash / self.module)
+            / (2.0 * alpha.tan());
+        if !(-0.6..=1.2).contains(&shift) {
+            return Err(("over_rollers", format!("Получено смещение x = {shift:.4}; допустимо от −0,6 до 1,2. Проверьте модуль и размеры роликов")));
+        }
+        self.mods.shift = shift;
+        let circles = self.circles();
+        let tangent = base * phi.tan() - pin / 2.0;
+        let contact = base.hypot(tangent);
+        if centre + pin / 2.0 <= circles.tip {
+            return Err(("roller_diameter", "Ролики не выступают за окружность вершин. Для наружного измерения выберите ролики большего диаметра".into()));
+        }
+        if tangent <= 0.0 || contact <= circles.root || contact >= circles.tip || centre - pin / 2.0 <= circles.root {
+            return Err(("roller_diameter", "Ролик не опирается на рабочую эвольвенту или касается дна впадины. Выберите другой диаметр ролика".into()));
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<(), (&'static str, String)> {
         if !(MIN_TEETH..=MAX_TEETH).contains(&self.teeth) {
             return Err(("teeth", format!("Допустимый диапазон: {MIN_TEETH}…{MAX_TEETH}")));
