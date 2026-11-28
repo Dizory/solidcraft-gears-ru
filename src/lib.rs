@@ -117,15 +117,14 @@ fn dialog_status(entry: &str, params: &Value) -> Value {
         }
         Err(_) => ("", "Проверка прервана".into()),
     };
-    let text = if message.is_empty() { "Замечаний нет" } else { &message };
-    let active = if invalid { "check_error" } else if message.is_empty() { "check_ok" } else { "check_warn" };
-    for key in ["check_ok", "check_warn", "check_error"] {
-        patch[key] = json!({"visible": key == active, "hint": text});
-    }
-    if !message.is_empty() {
+    if message.is_empty() {
+        patch["notice"] = json!({"visible": false, "enabled": false});
+    } else {
+        let caption = if invalid { "Ошибка" } else { "Внимание" };
+        patch["notice"] = json!({"visible": true, "enabled": false, "value": caption, "hint": message});
         if let Some((_, help)) = field_help(entry, field) {
             let hint = format!("{message} {help}");
-            patch[field]["hint"] = json!(if hint.len() <= 1024 { &hint } else { text });
+            patch[field]["hint"] = json!(if hint.len() <= 1024 { &hint } else { &message });
         }
     }
     patch
@@ -1155,13 +1154,13 @@ mod tests {
         let params = json!({"module": 2.0, "backlash": 3.8});
         let bad = dialog_status("spur", &params);
         assert_eq!(bad["backlash"].as_object().unwrap().keys().collect::<Vec<_>>(), ["hint"]);
-        assert!(bad["check_error"]["hint"].as_str().unwrap().contains("Боковой зазор"));
-        assert_eq!(bad["check_error"]["visible"], true);
+        assert!(bad["notice"]["hint"].as_str().unwrap().contains("Боковой зазор"));
+        assert_eq!(bad["notice"]["visible"], true);
         assert_eq!(bad["calc_pitch_diameter_mm"]["value"], "—");
-        assert_eq!(dialog_status("spur", &json!({"backlash": 0.1}))["check_ok"]["visible"], true);
+        assert_eq!(dialog_status("spur", &json!({"backlash": 0.1}))["notice"]["visible"], false);
         let warning = dialog_status("spur", &json!({"teeth": 10}));
-        assert_eq!(warning["check_warn"]["visible"], true);
-        assert!(warning["check_warn"]["hint"].as_str().unwrap().contains("подрезания"));
+        assert_eq!(warning["notice"]["visible"], true);
+        assert!(warning["notice"]["hint"].as_str().unwrap().contains("подрезания"));
     }
 
     #[test]
@@ -1181,7 +1180,7 @@ mod tests {
             assert!((result["tip_diameter_mm"].as_f64().unwrap() - (f64::from(z) + 2.0 * (1.0 + shift))).abs() < 0.0002);
         }
         let bad = dialog_status("spur", &json!({"dimension_mode":"pins","over_rollers":1}));
-        assert_eq!(bad["check_error"]["visible"], true);
+        assert_eq!(bad["notice"]["visible"], true);
         assert_eq!(bad["over_rollers"]["visible"], true);
     }
 
