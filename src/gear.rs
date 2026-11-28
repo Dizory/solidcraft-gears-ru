@@ -82,8 +82,16 @@ impl SpurGear {
         let base = self.circles().base;
         let chord = if self.teeth % 2 == 0 { 1.0 } else { (PI / (2.0 * z)).cos() };
         let centre = (span - pin) / (2.0 * chord);
-        if !(pin > 0.0 && centre > base) {
-            return Err(("over_rollers", "Проверьте размер по двум роликам и их диаметр: центры роликов должны лежать вне основной окружности".into()));
+        if pin <= 0.0 {
+            return Err(("roller_diameter", "Введите положительный диаметр ролика".into()));
+        }
+        if centre <= base {
+            let limit = pin + 2.0 * chord * base;
+            let entered = span.to_string().replace('.', ",");
+            let boundary = format!("{limit:.3}").replace('.', ",");
+            return Err(("over_rollers", format!(
+                "Введено {entered} мм. Центры роликов должны лежать снаружи основной окружности. Для этого M должен превышать расчётную границу (≈ {boundary} мм)."
+            )));
         }
         let phi = (base / centre).acos();
         let shift = (z * (inv(phi) - inv(alpha) - pin / (2.0 * base)) + PI / 2.0 + self.backlash / self.module)

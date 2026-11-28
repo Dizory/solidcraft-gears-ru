@@ -49,10 +49,7 @@ fn build_for_host(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Val
         return build(host, kind, params);
     }
     let mut plan = PreviewPlan { host, commands: Vec::new() };
-    let result = match build(&mut plan, kind, params) {
-        Err(Failure::Input(_, _)) => return Ok(json!({})),
-        other => other?,
-    };
+    let result = build(&mut plan, kind, params)?;
     for (command, args) in plan.commands {
         if plan.host.cancelled() { return Err(Failure::Cancelled); }
         plan.host.run(&command, args)?;
@@ -62,6 +59,13 @@ fn build_for_host(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Val
 
 #[cfg(any(target_arch = "wasm32", test))]
 include!(concat!(env!("OUT_DIR"), "/field_help.rs"));
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn input_message(entry: &str, field: &str, reason: String) -> String {
+    let Some((title, _)) = field_help(entry, field) else { return reason };
+    let label = title.split(" (").next().unwrap_or(title);
+    if reason.starts_with(label) { reason } else { format!("{label}. {reason}") }
+}
 
 #[cfg(any(target_arch = "wasm32", test))]
 fn dialog_status(entry: &str, params: &Value) -> Value {
@@ -111,10 +115,7 @@ fn dialog_status(entry: &str, params: &Value) -> Value {
                 .filter_map(Value::as_str).collect::<Vec<_>>().join(" ");
             (if kind == Kind::Planetary { "sun_teeth" } else { "teeth" }, message)
         }
-        Err(Failure::Input(field, reason)) => {
-            let label = field_help(entry, field).map(|(title, _)| title.split(" (").next().unwrap_or(title)).unwrap_or("");
-            (field, if label.is_empty() || reason.starts_with(label) { reason } else { format!("{label}. {reason}") })
-        }
+        Err(Failure::Input(field, reason)) => (field, input_message(entry, field, reason)),
         Err(_) => ("", "Проверка прервана".into()),
     };
     if message.is_empty() {
@@ -1120,7 +1121,7 @@ mod component {
             match super::build_for_host(&mut Wasm, kind, &params) {
                 Ok(v) => Ok(v.to_string()),
                 Err(Failure::Input(field, reason)) => {
-                    Err(PluginError::InvalidInput(FieldFailure { field: field.into(), reason }))
+                    Err(PluginError::InvalidInput(FieldFailure { field: field.into(), reason: super::input_message(&entry, field, reason) }))
                 }
                 Err(Failure::Host(error)) => Err(error),
                 Err(Failure::Cancelled) => Err(PluginError::Cancelled),
@@ -1202,10 +1203,30 @@ mod tests {
     }
 
     #[test]
+    fn invalid_over_pins_measurement_explains_preview_and_recovers() {
+        let mut params = json!({"dimension_mode": "pins", "module": 2.0, "teeth": 20,
+            "pressure_angle": 20.0, "roller_diameter": 3.4, "over_rollers": 37.5});
+        let mut host = Fake::default();
+        let Err(Failure::Input(field, reason)) = build_for_host(&mut host, Kind::Spur, &params)
+            else { panic!("expected a measurement error") };
+        assert_eq!(field, "over_rollers");
+        assert!(host.0.is_empty());
+        assert!(reason.contains("37,5 мм") && reason.contains("40,988 мм"));
+        let message = input_message("spur", field, reason);
+        assert_eq!(dialog_status("spur", &params)["notice"]["hint"], message);
+
+        params["over_rollers"] = json!(44.6);
+        let result = build_for_host(&mut host, Kind::Spur, &params).unwrap();
+        assert_eq!(result["pitch_diameter_mm"], 40.0);
+        assert!(host.0.iter().any(|(command, _)| command == "solid.extrude"));
+        assert_eq!(dialog_status("spur", &params)["notice"]["visible"], false);
+    }
+
+    #[test]
     fn preview_recovers_after_invalid_backlash() {
         let mut host = Fake::default();
         let invalid = json!({"module": 2, "backlash": 3.8});
-        assert_eq!(build_for_host(&mut host, Kind::Spur, &invalid).unwrap(), json!({}));
+        assert!(matches!(build_for_host(&mut host, Kind::Spur, &invalid), Err(Failure::Input("backlash", _))));
         assert!(host.0.is_empty());
         assert!(matches!(build(&mut host, Kind::Spur, &invalid), Err(Failure::Input("backlash", _))));
 
