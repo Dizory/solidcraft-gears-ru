@@ -6,7 +6,7 @@
 
 Для цилиндрического колеса плагин использует делительный диаметр d = z·mₙ/cos β. У прямозубого β = 0. Для прямозубого конического колеса внешний делительный диаметр равен z·mₑ. У червяка делительный диаметр равен q·m, а тангенс угла подъёма равен числу заходов, делённому на q. Эти зависимости описаны в [ГОСТ 16532-70](https://normadocs.ru/gost_16532-70), [ГОСТ 19624-74](https://reglamentum.ru/gost/19624-74/) и [ГОСТ 19650-74](https://files.stroyinf.ru/Data/452/45222.pdf). Гипоидные и циклоидальные модели используют расчёты исходного генератора.
 
-Для установки в SolidCraft 0.51.2 скачайте `gears-0.10.7.zip` из релиза
+Для установки в SolidCraft 0.51.2 скачайте `gears-0.10.8.zip` из релиза
 и выберите архив в настройках плагинов. Русская версия использует тот же идентификатор
 `gears`, поэтому при установке поверх оригинала выберите замену.
 При включённой проверке обновлений SolidCraft проверяет GitHub Releases при запуске
@@ -87,19 +87,9 @@ in the Model tab's Plugins group and uses the name as the label.)
 | `cycloidal` | Cycloidal gear | Cycloidal |
 | `cycloidal-drive` | Cycloidal drive | Cyclo drive |
 
-SolidCraft does not take plugin icons yet: every button shows its generic plugin icon.
-`icons/` holds an icon for each command, ready for when it does:
+В SolidCraft 0.51.2 у каждой команды есть свой значок в меню, на ленте и в заголовке формы. Цвета подстраиваются под тему. Исходные SVG находятся в `package/icons/`. Команда `cargo run --example icons` генерирует их заново.
 
-![The twelve command icons at 96 px and at 24 px in light and dark themes](icons/contact-sheet.png)
-
-They are drawn from the plugin's own geometry code (`cargo run --example icons` rewrites them):
-the real tooth outlines for spur, internal, planetary, rack and pinion, worm wheel and both
-cycloidal entries, and side views from the same formulas for helical, herringbone, bevel,
-hypoid and worm (tooth lines turning at the helix angle, running to the cone apex, following the
-thread). Teeth are few so they stay legible at toolbar size, and mating parts are drawn slightly
-apart. They follow SolidCraft's icon conventions where a plugin can: `viewBox="0 0 64 64"` with
-no fixed size, artwork centred inside 5…59, 2.55-unit lines with round caps and joins, and only
-`currentColor`, so SolidCraft can tint them for its light and dark themes.
+![Значки двенадцати команд в светлой и тёмной темах](icons/contact-sheet.png)
 
 ## Inputs (entry `spur`)
 
