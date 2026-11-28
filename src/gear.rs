@@ -524,17 +524,24 @@ impl Worm {
         (f64::from(self.starts) / self.diameter_factor).atan()
     }
 
-    /// Section square to the axis at the profile plane, thread 0 centred on +X, turned by
-    /// `rotation` radians.
-    pub fn section(&self, rotation: f64) -> Result<Vec<[f64; 2]>, (&'static str, String)> {
+    pub fn axial_tooth_thickness(&self, radius: f64) -> f64 {
+        PI * self.module / 2.0 - self.backlash - 2.0 * (radius - self.circles().pitch) * self.pressure_angle.to_radians().tan()
+    }
+
+    pub fn check_tooth_widths(&self) -> Result<(), (&'static str, String)> {
         self.validate()?;
         let c = self.circles();
-        let tan_a = self.pressure_angle.to_radians().tan();
-        // Axial tooth thickness at radius r; its angular half-width is π·t / lead.
-        let t = |r: f64| PI * self.module / 2.0 - self.backlash - 2.0 * (r - c.pitch) * tan_a;
-        if t(c.tip) <= 0.0 || PI * self.module - t(c.root) <= 0.0 {
+        if self.axial_tooth_thickness(c.tip) <= 0.0 || self.axial_tooth_thickness(c.root) >= PI * self.module {
             return Err(("pressure_angle", "Виток заостряется. Уменьшите угол профиля".into()));
         }
+        Ok(())
+    }
+
+    /// Section square to the axis, thread 0 centred on +X at zero rotation.
+    pub fn section(&self, rotation: f64) -> Result<Vec<[f64; 2]>, (&'static str, String)> {
+        self.check_tooth_widths()?;
+        let c = self.circles();
+        let t = |r| self.axial_tooth_thickness(r);
         let lead = self.lead();
         let psi = |r: f64| PI * t(r) / lead;
         // The flank is a spiral; keep a point every 3 degrees of it.

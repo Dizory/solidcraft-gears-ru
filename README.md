@@ -8,9 +8,11 @@
 
 Для цилиндрического колеса плагин использует делительный диаметр d = z·mₙ/cos β. У прямозубого β = 0. Для прямозубого конического колеса внешний делительный диаметр равен z·mₑ. У червяка делительный диаметр равен q·m, а тангенс угла подъёма равен числу заходов, делённому на q. Эти зависимости описаны в [ГОСТ 16532-70](https://normadocs.ru/gost_16532-70), [ГОСТ 19624-74](https://reglamentum.ru/gost/19624-74/) и [ГОСТ 19650-74](https://files.stroyinf.ru/Data/452/45222.pdf). Гипоидные и циклоидальные модели используют расчёты исходного генератора.
 
+В версии 0.10.11 червяк строится вырезанием винтовой канавки на цилиндрической заготовке. Предпросмотр использует то же построение. Для чтения ошибки или предупреждения наведите указатель на строку «Сообщение» вверху формы. После исправления параметра предпросмотр возобновляется. Если форма закрывает червяк в центре рабочей области, перетащите её за заголовок в сторону.
+
 В версии 0.10.10 формы показывают рассчитанные размеры перед построением, включая основные диаметры, шаги и углы цилиндрических колёс, размеры шестерни рейки, венца и сателлитов. Размеры выходных отверстий циклоидального редуктора появляются при заданном числе отверстий. Для внутреннего зацепления делительные диаметры и межосевое расстояние рассчитаны для прямозубой пары без смещения. Для конического колеса средние размеры проверены по приложению 4 ГОСТ 19624-74. Червяк модели имеет прямолинейный осевой профиль и высоту ножки 1,25 модуля. Червячное колесо строится цилиндрическим, гипоидное — по приближённой геометрии, а циклоидальные модели используют собственные профили генератора. [Внутреннее зацепление, ГОСТ 19274-73](https://allgosts.ru/21/200/gost_19274-73) · [Конические передачи, ГОСТ 19624-74](https://allgosts.ru/21/200/gost_19624-74)
 
-Для установки в SolidCraft 0.51.2 скачайте `gears-0.10.10.zip` из релиза
+Для установки в SolidCraft 0.51.2 скачайте `gears-0.10.11.zip` из релиза
 и выберите архив в настройках плагинов. Русская версия использует тот же идентификатор
 `gears`, поэтому при установке поверх оригинала выберите замену.
 При включённой проверке обновлений SolidCraft проверяет GitHub Releases при запуске
@@ -33,7 +35,7 @@ commands:
 | `helical` | The profile, swept along a straight line on the gear's axis with a twist |
 | `herringbone` | Two helical halves swept outwards from mid-width with opposite twists, joined |
 | `bevel` | The heel profile, swept towards the cone apex while it shrinks; the bore is cut after |
-| `worm` | The transverse worm section follows one native helical coil; an optional cut forms the bore |
+| `worm` | A cylindrical blank with an optional bore is cut by one trapezoidal helical groove per start |
 | `worm-wheel` | A helical gear that meshes with a `worm` |
 | `internal` | A ring with teeth on the inside: an outer circle and the toothed inner outline, extruded |
 | `planetary` | A sun, its planets and a ring, each extruded as its own body, all placed in mesh |
@@ -209,11 +211,11 @@ is `apex_distance_mm` (returned) along each gear's axis from its heel plane.
 | `teeth` | 30 | Wheel teeth (`worm-wheel` only) |
 | `thickness` | 10 | Wheel face width in mm (`worm-wheel` only) |
 
-`bore`, `backlash`, `plane` and `flank_points` work as for `spur`.
+`bore`, `backlash` and `plane` apply to both members. The wheel also takes `flank_points`. The worm uses a straight-sided axial cutter.
 
 The worm has a straight-sided axial profile (type ZA, Archimedean), with addendum 1 × module and
 dedendum 1.25 × module. Cut square to its axis, such a worm is a gear outline with one tooth per
-start. The plugin builds the complete transverse section with a helical coil of the specified lead and hand. An optional axial cut forms the bore.
+start. The plugin extrudes the blank with its optional bore and cuts an axial trapezoid along a helix for each start. Each cut extends past the ends of the blank so the thread reaches both flat faces.
 
 The wheel is a helical gear with the same transverse module and pressure angle as the worm's
 axial ones, and a helix angle equal to the worm's lead angle, with the same hand. Its axis

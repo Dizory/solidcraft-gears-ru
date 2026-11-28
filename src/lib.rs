@@ -37,6 +37,7 @@ struct PreviewPlan<'a> {
 #[cfg(any(target_arch = "wasm32", test))]
 impl Host for PreviewPlan<'_> {
     fn run(&mut self, command: &str, args: Value) -> Result<Value, Failure> {
+        if command == "component.list" { return self.host.run(command, args); }
         self.commands.push((command.to_owned(), args));
         Ok(Value::Null)
     }
@@ -50,7 +51,13 @@ fn build_for_host(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Val
         return build(host, kind, params);
     }
     let mut plan = PreviewPlan { host, commands: Vec::new() };
-    let result = build(&mut plan, kind, params)?;
+    let result = match build(&mut plan, kind, params) {
+        Ok(result) => result,
+        // The dialog hook owns parameter feedback. A failed preview also makes the
+        // host insert a multiline error banner while the numeric editor has focus.
+        Err(Failure::Input(_, _)) => return Ok(json!({})),
+        Err(other) => return Err(other),
+    };
     for (command, mut args) in plan.commands {
         if plan.host.cancelled() { return Err(Failure::Cancelled); }
         // These sweeps meet on a common end face. The scratch scene can display the
@@ -102,47 +109,52 @@ fn dialog_status(entry: &str, params: &Value) -> Value {
             patch["profile_shift"] = json!({"visible": !by_pins});
         }
     }
+    if kind == Kind::Worm {
+        patch["flank_points"] = json!({"visible": false});
+    }
     for key in calculated_fields(entry) {
         let number = data.and_then(|v| key.split("__").try_fold(v, |obj, part| obj.get(part))).and_then(Value::as_f64);
         let value = number
             .map(|v| round(v).to_string().replace('.', ",")).unwrap_or_else(|| "—".into());
         patch[format!("calc_{key}")] = json!({"value": value, "enabled": false, "visible": invalid || number.is_some()});
     }
-    if let Some(result) = data {
-        // Explicit input takes precedence; untouched optional fields follow the generator's sizing rules.
-        for (key, output) in [("back", "back_mm"), ("rim", "rim_mm"), ("length", "length_mm")] {
-            if params.get(key).is_none_or(Value::is_null) && field_help(entry, key).is_some() {
-                if let Some(value) = result[output].as_f64() {
-                    patch[key] = json!({"default": value});
-                }
+    // An unrelated input error must not replace a numeric editor with an empty optional field.
+    if let Ok(module) = num(params, "module", 2.0) {
+        if let Some((key, size)) = default_size(kind, module) {
+            if params.get(key).is_none_or(Value::is_null) && size.is_finite() && size > 0.0 {
+                patch[key] = json!({"default": size});
             }
         }
     }
-    let (field, message) = match calculation {
-        Ok(result) => {
-            let message = result["warnings"].as_array().into_iter().flatten()
-                .filter_map(Value::as_str).collect::<Vec<_>>().join(" ");
-            let field = match kind {
-                Kind::Planetary => "sun_teeth",
-                Kind::SpurPair if result["warning_field"] == "mate_teeth" => "mate_teeth",
-                _ => "teeth",
-            };
-            (field, message)
-        }
-        Err(Failure::Input(field, reason)) => (field, input_message(entry, field, reason)),
-        Err(_) => ("", "Проверка прервана".into()),
+    let message = match calculation {
+        Ok(result) => result["warnings"].as_array().into_iter().flatten()
+            .filter_map(Value::as_str).collect::<Vec<_>>().join(" "),
+        Err(Failure::Input(field, reason)) => input_message(entry, field, reason),
+        Err(_) => "Проверка прервана".into(),
     };
-    if message.is_empty() {
-        patch["notice"] = json!({"visible": false, "enabled": false});
+    let (caption, hint) = if message.is_empty() {
+        ("Нет замечаний", "Для текущих параметров замечаний нет.")
+    } else if invalid {
+        ("Ошибка ввода", message.as_str())
     } else {
-        let caption = if invalid { "Ошибка" } else { "Внимание" };
-        patch["notice"] = json!({"visible": true, "enabled": false, "value": caption, "hint": message});
-        if let Some((_, help)) = field_help(entry, field) {
-            let hint = format!("{message} {help}");
-            patch[field]["hint"] = json!(if hint.len() <= 1024 { &hint } else { &message });
-        }
-    }
+        ("Внимание", message.as_str())
+    };
+    patch["notice"] = json!({"visible": true, "enabled": true, "value": caption, "hint": hint});
     patch
+}
+
+const WORM_PITCH_COUNT: f64 = 6.0;
+const RACK_BACK_MODULES: f64 = 2.5;
+const RIM_MODULES: f64 = 3.0;
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn default_size(kind: Kind, module: f64) -> Option<(&'static str, f64)> {
+    match kind {
+        Kind::Worm => Some(("length", WORM_PITCH_COUNT * PI * module)),
+        Kind::Rack => Some(("back", RACK_BACK_MODULES * module)),
+        Kind::Internal | Kind::Planetary => Some(("rim", RIM_MODULES * module)),
+        _ => None,
+    }
 }
 
 fn num(params: &Value, key: &'static str, default: f64) -> Result<f64, Failure> {
@@ -611,7 +623,7 @@ pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, F
                 module,
                 pressure_angle: num(params, "pressure_angle", 20.0)?,
                 backlash: c.backlash,
-                back: num(params, "back", 2.5 * module)?,
+                back: num(params, "back", RACK_BACK_MODULES * module)?,
             };
             let thickness = length(params, "thickness", 10.0)?;
             let pinion_teeth = int(params, "pinion_teeth", 16)?;
@@ -736,7 +748,7 @@ pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, F
                 pressure_angle: num(params, "pressure_angle", 20.0)?,
                 backlash: c.backlash,
                 flank_points: c.flank_points,
-                rim: num(params, "rim", 3.0 * module)?,
+                rim: num(params, "rim", RIM_MODULES * module)?,
             };
             let thickness = length(params, "thickness", 10.0)?;
             let pinion_teeth = int(params, "pinion_teeth", 0)?;
@@ -789,7 +801,7 @@ pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, F
                 pressure_angle: num(params, "pressure_angle", 20.0)?,
                 backlash: num(params, "backlash", 0.03)?,
                 flank_points: c.flank_points,
-                rim: num(params, "rim", 3.0 * module)?,
+                rim: num(params, "rim", RIM_MODULES * module)?,
                 mods: Mods { shift: 0.0, ..mods(params)? },
             };
             let thickness = length(params, "thickness", 10.0)?;
@@ -1003,19 +1015,27 @@ pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, F
             let wc = w.circles();
             check_bore(c.bore, wc.root)?;
             let lead = w.lead();
-            let len = length(params, "length", 6.0 * PI * w.module)?;
+            let len = length(params, "length", WORM_PITCH_COUNT * PI * w.module)?;
             let turns = len / lead;
             if turns > 40.0 {
                 return Err(Failure::Input("length", format!("Длина не должна превышать 40 витков ({:.1} мм)", 40.0 * lead)));
             }
-            let name = format!("Worm m{} x{} {}", w.module, w.starts, if right { "RH" } else { "LH" });
-            let pts = w.section(0.0).map_err(profile_err)?;
+            w.check_tooth_widths().map_err(profile_err)?;
+            let base = format!("Worm m{} x{} {}", w.module, w.starts, if right { "RH" } else { "LH" });
+            let mut name = base.clone();
             if !host.checking_fields() {
-                sketch_profile(host, c.plane, 0.0, &name, &pts, 0.0)?;
-                let axis = match c.plane { "XZ" => "Y", "YZ" => "X", _ => "Z" };
-                host.run("solid.coil", json!({"sketch": name, "axis": axis, "base": [0,0,0],
-                    "revolutions": turns, "pitch": lead, "clockwise": !right, "operation": "new", "body_name": name}))?;
-                if c.bore > 0.0 { cut_bore(host, &c, &name, len)?; }
+                let list = host.run("component.list", json!({}))?;
+                let names: std::collections::HashSet<&str> = list["components"].as_array().into_iter().flatten()
+                    .flat_map(|object| ["bodies", "features", "sketches"].into_iter()
+                        .flat_map(move |key| object[key].as_array().into_iter().flatten().filter_map(Value::as_str)))
+                    .collect();
+                let mut copy = 1;
+                while names.contains(name.as_str()) || names.contains(format!("{name} blank").as_str())
+                    || (1..=w.starts).any(|i| names.contains(format!("{name} groove {i}").as_str())) {
+                    copy += 1;
+                    name = format!("{base} ({copy})");
+                }
+                cut_worm_grooves(host, &c, &w, right, len, &name)?;
             }
             host.progress(1.0, "done");
             Ok(json!({
@@ -1030,12 +1050,50 @@ pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, F
                 "tip_diameter_mm": 2.0 * wc.tip,
                 "root_diameter_mm": 2.0 * wc.root,
                 "length_mm": len,
-                "sections": 1,
-                "profile_points": pts.len(),
+                "sections": w.starts,
+                "profile_points": 4,
                 "mating_note": "make the wheel with the worm-wheel entry using the same module, starts, diameter factor, pressure angle and hand",
             }))
         }
     }
+}
+
+/// Cut the straight-sided ZA spaces into a blank with finished end faces.
+fn cut_worm_grooves(host: &mut dyn Host, c: &Common, w: &Worm, right: bool, len: f64, name: &str) -> Result<(), Failure> {
+    let circles = w.circles();
+    let blank = format!("{name} blank");
+    host.run("sketch.create", json!({"plane": c.plane, "name": blank}))?;
+    for diameter in [2.0 * circles.tip, c.bore] {
+        if diameter > 0.0 {
+            host.run("sketch.circle.center", json!({"center":[0,0], "diameter": diameter}))?;
+        }
+    }
+    host.run("sketch.finish", json!({}))?;
+    host.run("solid.extrude", json!({"sketch":blank, "distance":len, "operation":"new", "body_name":name}))?;
+
+    let pitch = PI * w.module;
+    let lead = w.lead();
+    let outer = circles.tip + 0.2 * w.module;
+    let half_space = |r| (pitch - w.axial_tooth_thickness(r)) / 2.0;
+    let (groove_plane, axis) = match c.plane { "XZ" => ("XY", "Y"), "YZ" => ("XY", "X"), _ => ("XZ", "Z") };
+    for i in 0..w.starts {
+        if host.cancelled() { return Err(Failure::Cancelled); }
+        // Overrun each end by a complete turn and the cutter half-width so all
+        // azimuths are cut up to the two flat faces, also for fractional turns.
+        let margin = lead + half_space(outer).max(pitch / 2.0);
+        let start = -lead - (f64::from(i) + 0.5) * pitch;
+        let at = |r: f64, dz: f64| {
+            let z = start + dz;
+            match c.plane { "XZ" => [r,z], "YZ" => [z,r], _ => [r,-z] }
+        };
+        let groove = format!("{name} groove {}", i + 1);
+        let points = [at(circles.root, -half_space(circles.root)), at(outer, -half_space(outer)),
+                      at(outer, half_space(outer)), at(circles.root, half_space(circles.root))];
+        sketch_profile(host, groove_plane, 0.0, &groove, &points, 0.0)?;
+        host.run("solid.coil", json!({"sketch":groove, "axis":axis, "pitch":lead,
+            "revolutions":(len + margin - start) / lead, "clockwise":!right, "operation":"cut", "targets":[name]}))?;
+    }
+    Ok(())
 }
 
 /// A cone gear: the heel profile swept towards the apex while it shrinks (and turns by
@@ -1191,7 +1249,7 @@ mod tests {
             assert_eq!(bodies[1].1["distance"], 14.);
             let fields = dialog_status("spur-pair", &params);
             assert_eq!(fields["calc_mate_pitch_diameter_mm"]["value"], (2*z2).to_string());
-            assert_eq!(fields["notice"]["visible"], false);
+            assert_eq!(fields["notice"]["value"], "Нет замечаний");
         }
     }
 
@@ -1202,7 +1260,7 @@ mod tests {
             let mut host = Fake::default();
             assert!(matches!(build(&mut host, Kind::SpurPair, &params), Err(Failure::Input(key, _)) if key == field));
             assert!(host.0.is_empty());
-            assert!(dialog_status("spur-pair", &params)[field]["hint"].is_string());
+            assert!(dialog_status("spur-pair", &params)["notice"]["hint"].as_str().unwrap().contains(field_help("spur-pair", field).unwrap().0.split(" (").next().unwrap()));
         }
     }
 
@@ -1253,11 +1311,12 @@ mod tests {
     fn status_recovers_without_overwriting_edited_inputs() {
         let params = json!({"module": 2.0, "backlash": 3.8});
         let bad = dialog_status("spur", &params);
-        assert_eq!(bad["backlash"].as_object().unwrap().keys().collect::<Vec<_>>(), ["hint"]);
+        assert!(bad.get("backlash").is_none());
         assert!(bad["notice"]["hint"].as_str().unwrap().contains("Боковой зазор"));
         assert_eq!(bad["notice"]["visible"], true);
         assert_eq!(bad["calc_pitch_diameter_mm"]["value"], "—");
-        assert_eq!(dialog_status("spur", &json!({"backlash": 0.1}))["notice"]["visible"], false);
+        assert_eq!(dialog_status("worm", &params)["length"]["default"], 12.0 * PI);
+        assert_eq!(dialog_status("spur", &json!({"backlash": 0.1}))["notice"]["value"], "Нет замечаний");
         let warning = dialog_status("spur", &json!({"teeth": 10}));
         assert_eq!(warning["notice"]["visible"], true);
         assert!(warning["notice"]["hint"].as_str().unwrap().contains("подрезания"));
@@ -1306,7 +1365,8 @@ mod tests {
         let mut params = json!({"dimension_mode": "pins", "module": 2.0, "teeth": 20,
             "pressure_angle": 20.0, "roller_diameter": 3.4, "over_rollers": 37.5});
         let mut host = Fake::default();
-        let Err(Failure::Input(field, reason)) = build_for_host(&mut host, Kind::Spur, &params)
+        assert_eq!(build_for_host(&mut host, Kind::Spur, &params).unwrap(), json!({}));
+        let Err(Failure::Input(field, reason)) = build(&mut host, Kind::Spur, &params)
             else { panic!("expected a measurement error") };
         assert_eq!(field, "over_rollers");
         assert!(host.0.is_empty());
@@ -1318,14 +1378,14 @@ mod tests {
         let result = build_for_host(&mut host, Kind::Spur, &params).unwrap();
         assert_eq!(result["pitch_diameter_mm"], 40.0);
         assert!(host.0.iter().any(|(command, _)| command == "solid.extrude"));
-        assert_eq!(dialog_status("spur", &params)["notice"]["visible"], false);
+        assert_eq!(dialog_status("spur", &params)["notice"]["value"], "Нет замечаний");
     }
 
     #[test]
     fn preview_recovers_after_invalid_backlash() {
         let mut host = Fake::default();
         let invalid = json!({"module": 2, "backlash": 3.8});
-        assert!(matches!(build_for_host(&mut host, Kind::Spur, &invalid), Err(Failure::Input("backlash", _))));
+        assert_eq!(build_for_host(&mut host, Kind::Spur, &invalid).unwrap(), json!({}));
         assert!(host.0.is_empty());
         assert!(matches!(build(&mut host, Kind::Spur, &invalid), Err(Failure::Input("backlash", _))));
 
@@ -1465,7 +1525,8 @@ mod tests {
         assert_eq!(out["sections"], 1);
         let coils: Vec<_> = h.0.iter().filter(|(op,_)| op == "solid.coil").collect();
         assert_eq!(coils.len(), 1);
-        assert_eq!(coils[0].1["revolutions"], 10.0);
+        assert!(coils[0].1["revolutions"].as_f64().unwrap() > 10.0);
+        assert_eq!(coils[0].1["operation"], "cut");
         assert_eq!(coils[0].1["axis"], "Y");
         assert_eq!(coils[0].1["clockwise"], true);
         assert_eq!(h.0.last().unwrap().1["targets"], json!([out["body"]]));
