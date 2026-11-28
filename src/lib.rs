@@ -73,7 +73,26 @@ fn dialog_status(entry: &str, params: &Value) -> Value {
         fn cancelled(&mut self) -> bool { false }
     }
     let Some(kind) = Kind::from_entry(entry) else { return json!({}); };
-    let (field, message) = match build(&mut Check, kind, params) {
+    let calculation = build(&mut Check, kind, params);
+    let invalid = calculation.is_err();
+    let data = calculation.as_ref().ok();
+    let mut patch = json!({});
+    for key in calculated_fields(entry) {
+        let value = data.and_then(|v| v.get(*key)).and_then(Value::as_f64)
+            .map(|v| round(v).to_string().replace('.', ",")).unwrap_or_else(|| "—".into());
+        patch[format!("calc_{key}")] = json!({"value": value, "enabled": false});
+    }
+    if let Some(result) = data {
+        // Explicit input takes precedence; untouched optional fields follow the generator's sizing rules.
+        for (key, output) in [("back", "back_mm"), ("rim", "rim_mm"), ("length", "length_mm")] {
+            if params.get(key).is_none_or(Value::is_null) && field_help(entry, key).is_some() {
+                if let Some(value) = result[output].as_f64() {
+                    patch[key] = json!({"default": value});
+                }
+            }
+        }
+    }
+    let (field, message) = match calculation {
         Ok(result) => {
             let message = result["warnings"].as_array().into_iter().flatten()
                 .filter_map(Value::as_str).collect::<Vec<_>>().join(" ");
@@ -86,7 +105,10 @@ fn dialog_status(entry: &str, params: &Value) -> Value {
         Err(_) => ("", "Проверка прервана".into()),
     };
     let text = if message.is_empty() { "Замечаний нет" } else { &message };
-    let mut patch = json!({"status_message": {"value": text, "enabled": false, "hint": text}});
+    let active = if invalid { "check_error" } else if message.is_empty() { "check_ok" } else { "check_warn" };
+    for key in ["check_ok", "check_warn", "check_error"] {
+        patch[key] = json!({"visible": key == active, "hint": text});
+    }
     if !message.is_empty() {
         if let Some((_, help)) = field_help(entry, field) {
             let hint = format!("{message} {help}");
@@ -556,6 +578,7 @@ pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, F
                 "pressure_angle_deg": r.pressure_angle,
                 "circular_pitch_mm": r.pitch(),
                 "length_mm": r.length(),
+                "back_mm": r.back,
                 "pitch_line": "sketch y = 0; tips at y = module, root at y = -1.25 module, back at y = -1.25 module - back",
                 "rack_points": rack_pts.len(),
             });
@@ -683,6 +706,7 @@ pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, F
                 "inner_diameter_mm": 2.0 * gc.tip,
                 "root_diameter_mm": 2.0 * gc.root,
                 "outer_diameter_mm": 2.0 * g.outer_radius(),
+                "rim_mm": g.rim,
                 "profile_points": pts.len(),
                 "mating_note": "a spur pinion with the same module and pressure angle meshes inside, its centre (ring teeth - pinion teeth) * module / 2 from the ring's centre",
                 "warnings": warnings,
@@ -753,6 +777,7 @@ pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, F
                 "ratio_ring_fixed": p.ratio(),
                 "ratio_note": "ring held: sun to carrier is ratio_ring_fixed : 1; carrier held: sun to ring is ring/sun teeth, reversed; sun held: ring to carrier is 1 + sun/ring teeth",
                 "ring_outer_diameter_mm": 2.0 * p.ring().outer_radius(),
+                "rim_mm": p.rim,
                 "warnings": warnings,
             }))
         }
@@ -776,7 +801,9 @@ pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, F
                 .map_err(|f| match f { Failure::Input(_, r) => Failure::Input("mate_bore", r), other => other })?;
             if host.checking_fields() {
                 g.check_pair_profiles().map_err(profile_err)?;
-                return Ok(json!({}));
+                return Ok(json!({"pitch_diameter_mm": 2.0 * g.pitch_radius(),
+                    "centre_distance_mm": g.pitch_radius() + g.mate().pitch_radius(),
+                    "ratio": f64::from(g.teeth) / f64::from(g.mate_teeth)}));
             }
             let ((gear_pts, _), (mate_pts, mate_centre)) = g.pair().map_err(profile_err)?;
             let name = format!("Cycloidal gear z{} m{}", g.teeth, g.module);
@@ -848,7 +875,10 @@ pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, F
                     ));
                 }
             }
-            if host.checking_fields() { return Ok(json!({})); }
+            if host.checking_fields() {
+                return Ok(json!({"lobes": d.pins - 1, "ratio": d.ratio(),
+                    "housing_outer_diameter_mm": 2.0 * (d.pin_circle + wall)}));
+            }
             let bore = d.housing_bore().map_err(profile_err)?;
             let tag = format!("{} pins", d.pins);
             let disc_name = format!("Cycloid disc {tag}");
@@ -1090,10 +1120,30 @@ mod tests {
         let params = json!({"module": 2.0, "backlash": 3.8});
         let bad = dialog_status("spur", &params);
         assert_eq!(bad["backlash"].as_object().unwrap().keys().collect::<Vec<_>>(), ["hint"]);
-        assert!(bad["status_message"]["value"].as_str().unwrap().contains("Боковой зазор"));
-        assert_eq!(bad["status_message"]["enabled"], false);
-        assert_eq!(dialog_status("spur", &json!({"backlash": 0.1}))["status_message"]["value"], "Замечаний нет");
-        assert!(dialog_status("spur", &json!({"teeth": 10}))["status_message"]["value"].as_str().unwrap().contains("подрезания"));
+        assert!(bad["check_error"]["hint"].as_str().unwrap().contains("Боковой зазор"));
+        assert_eq!(bad["check_error"]["visible"], true);
+        assert_eq!(bad["calc_pitch_diameter_mm"]["value"], "—");
+        assert_eq!(dialog_status("spur", &json!({"backlash": 0.1}))["check_ok"]["visible"], true);
+        let warning = dialog_status("spur", &json!({"teeth": 10}));
+        assert_eq!(warning["check_warn"]["visible"], true);
+        assert!(warning["check_warn"]["hint"].as_str().unwrap().contains("подрезания"));
+    }
+
+    #[test]
+    fn dialog_calculations_follow_gear_geometry() {
+        let value = |entry, params, key: &str| {
+            dialog_status(entry, &params)[format!("calc_{key}")]["value"].as_str().unwrap()
+                .replace(',', ".").parse::<f64>().unwrap()
+        };
+        for module in [2., 3.] {
+            assert_eq!(value("spur", json!({"module": module, "teeth": 20}), "pitch_diameter_mm"), module * 20.);
+            let actual = value("helical", json!({"module": module, "teeth": 20, "helix_angle": 30}), "pitch_diameter_mm");
+            assert!((actual - module * 20. / 30_f64.to_radians().cos()).abs() < 0.000001);
+            assert_eq!(value("worm", json!({"module": module, "diameter_factor": 10}), "pitch_diameter_mm"), module * 10.);
+            assert_eq!(value("bevel", json!({"module": module, "teeth": 20, "mate_teeth": 20}), "pitch_angle_deg"), 45.);
+        }
+        assert_eq!(dialog_status("rack", &json!({"module": 3}))["back"]["default"], 7.5);
+        assert!(dialog_status("rack", &json!({"module": 3, "back": 9})).get("back").is_none());
     }
 
     #[test]

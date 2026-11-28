@@ -14,5 +14,13 @@ fn main() {
         }
     }
     source.push_str("_ => None, } }");
+    source.push_str("\nfn calculated_fields(entry: &str) -> &'static [&'static str] { match entry {\n");
+    for entry in schema["runtime"]["entries"].as_array().unwrap() {
+        let name = entry["name"].as_str().unwrap();
+        let fields: Vec<_> = entry["input_schema"]["properties"].as_object().unwrap()
+            .keys().filter_map(|key| key.strip_prefix("calc_")).collect();
+        writeln!(source, "{name:?} => &{fields:?},").unwrap();
+    }
+    source.push_str("_ => &[], } }");
     fs::write(Path::new(&env::var_os("OUT_DIR").unwrap()).join("field_help.rs"), source).unwrap();
 }
