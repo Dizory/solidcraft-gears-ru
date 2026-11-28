@@ -1,7 +1,8 @@
 {
   "id": "gears",
   "name": "Зубчатые передачи",
-  "version": "0.10.0",
+  "version": "0.10.1",
+  "updates": {"github": "Dizory/solidcraft-gears-ru"},
   "description": "Построение зубчатых колёс, реек, червяков, планетарных и циклоидальных передач.",
   "capabilities": [
     "commands@0.1"
@@ -26,6 +27,7 @@
       {
         "name": "spur",
         "effect": "edit",
+        "job": true,
         "slots": [
           {
             "kind": "menu",
@@ -127,6 +129,7 @@
       {
         "name": "helical",
         "effect": "edit",
+        "job": true,
         "slots": [
           {
             "kind": "menu",
@@ -244,6 +247,7 @@
       {
         "name": "herringbone",
         "effect": "edit",
+        "job": true,
         "slots": [
           {
             "kind": "menu",
@@ -361,6 +365,7 @@
       {
         "name": "bevel",
         "effect": "edit",
+        "job": true,
         "slots": [
           {
             "kind": "menu",
@@ -443,6 +448,7 @@
       {
         "name": "worm",
         "effect": "edit",
+        "job": true,
         "slots": [
           {
             "kind": "menu",
@@ -539,6 +545,7 @@
       {
         "name": "worm-wheel",
         "effect": "edit",
+        "job": true,
         "slots": [
           {
             "kind": "menu",
@@ -643,6 +650,7 @@
       {
         "name": "rack",
         "effect": "edit",
+        "job": true,
         "slots": [
           {
             "kind": "menu",
@@ -750,6 +758,7 @@
       {
         "name": "hypoid",
         "effect": "edit",
+        "job": true,
         "slots": [
           {
             "kind": "menu",
@@ -875,6 +884,7 @@
       {
         "name": "internal",
         "effect": "edit",
+        "job": true,
         "slots": [
           {
             "kind": "menu",
@@ -956,6 +966,7 @@
       {
         "name": "planetary",
         "effect": "edit",
+        "job": true,
         "slots": [
           {
             "kind": "menu",
@@ -1069,6 +1080,7 @@
       {
         "name": "cycloidal",
         "effect": "edit",
+        "job": true,
         "slots": [
           {
             "kind": "menu",
@@ -1165,6 +1177,7 @@
       {
         "name": "cycloidal-drive",
         "effect": "edit",
+        "job": true,
         "slots": [
           {
             "kind": "menu",

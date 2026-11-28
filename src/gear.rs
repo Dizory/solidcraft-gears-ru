@@ -38,16 +38,16 @@ pub struct Mods {
 impl Mods {
     pub fn validate(&self, module: f64) -> Result<(), (&'static str, String)> {
         if !(self.shift.is_finite() && (-0.6..=1.2).contains(&self.shift)) {
-            return Err(("profile_shift", "must be -0.6..=1.2".into()));
+            return Err(("profile_shift", "Допустимый диапазон: -0.6…1.2".into()));
         }
         if !(self.root_fillet.is_finite() && (0.0..=0.6).contains(&self.root_fillet)) {
-            return Err(("root_fillet", "must be 0..=0.6 (× module)".into()));
+            return Err(("root_fillet", "Допустимый диапазон: 0…0.6 (× модуля)".into()));
         }
         if !(self.tip_relief.is_finite() && self.tip_relief >= 0.0 && self.tip_relief <= 0.2 * module) {
-            return Err(("tip_relief", format!("must be 0..={:.3} mm (0.2 × module)", 0.2 * module)));
+            return Err(("tip_relief", format!("Допустимый диапазон: 0…{:.3} мм (0.2 × модуля)", 0.2 * module)));
         }
         if !(self.relief_length.is_finite() && (0.0..=1.0).contains(&self.relief_length)) {
-            return Err(("relief_length", "must be 0..=1 (fraction of the addendum; 0 means 0.5)".into()));
+            return Err(("relief_length", "Допустимый диапазон: 0…1 (доля высоты головки зуба, 0 означает 0,5)".into()));
         }
         Ok(())
     }
@@ -76,22 +76,22 @@ fn inv(alpha: f64) -> f64 {
 impl SpurGear {
     pub fn validate(&self) -> Result<(), (&'static str, String)> {
         if !(MIN_TEETH..=MAX_TEETH).contains(&self.teeth) {
-            return Err(("teeth", format!("must be {MIN_TEETH}..={MAX_TEETH}")));
+            return Err(("teeth", format!("Допустимый диапазон: {MIN_TEETH}…{MAX_TEETH}")));
         }
         if !(self.module.is_finite() && self.module >= 0.1 && self.module <= 50.0) {
-            return Err(("module", "must be 0.1..=50 mm".into()));
+            return Err(("module", "Допустимый диапазон: 0.1…50 мм".into()));
         }
         if !(self.pressure_angle.is_finite() && (10.0..=35.0).contains(&self.pressure_angle)) {
-            return Err(("pressure_angle", "must be 10..=35 degrees".into()));
+            return Err(("pressure_angle", "Допустимый диапазон: 10…35°".into()));
         }
         if !(self.backlash.is_finite() && self.backlash >= 0.0 && self.backlash < self.module) {
-            return Err(("backlash", "must be at least 0 and smaller than the module".into()));
+            return Err(("backlash", "Боковой зазор должен быть неотрицательным и меньше модуля".into()));
         }
         if !(self.helix_angle.is_finite() && (0.0..=45.0).contains(&self.helix_angle)) {
-            return Err(("helix_angle", "must be 0..=45 degrees".into()));
+            return Err(("helix_angle", "Допустимый диапазон: 0…45°".into()));
         }
         if !(2..=40).contains(&self.flank_points) {
-            return Err(("flank_points", "must be 2..=40".into()));
+            return Err(("flank_points", "Допустимый диапазон: 2…40".into()));
         }
         self.mods.validate(self.module)
     }
@@ -180,7 +180,7 @@ impl SpurGear {
                 }
             }
             if flank.last().is_some_and(|f| f.1 <= 0.0) {
-                return Err(("tip_relief", "removes the whole tip; use less relief".into()));
+                return Err(("tip_relief", "Фланкирование полностью снимает вершину зуба. Уменьшите его величину".into()));
             }
         }
         if self.mods.root_fillet > 0.0 {
@@ -219,7 +219,7 @@ pub fn involute_flank_radii(c: &Circles, alpha: f64, half_pitch: f64, radii: &[f
     let psi_base = half_pitch + inv(alpha);
     let psi = |r: f64| psi_base - inv((c.base / r).clamp(-1.0, 1.0).acos());
     if psi(c.tip) <= 0.0 {
-        return Err(("teeth", "teeth come to a point at the tip circle; use more teeth, less profile shift or a smaller pressure angle".into()));
+        return Err(("teeth", "Зубья заостряются на окружности вершин. Увеличьте число зубьев либо уменьшите смещение профиля или угол профиля".into()));
     }
     let mut flank = Vec::with_capacity(radii.len() + 1);
     if c.root < c.base {
@@ -233,7 +233,7 @@ pub fn involute_flank_radii(c: &Circles, alpha: f64, half_pitch: f64, radii: &[f
 /// to the root circle. `teeth` bounds the room in the tooth space.
 pub fn root_fillet(flank: &[(f64, f64)], root: f64, rho: f64, teeth: f64) -> Result<Flank, (&'static str, String)> {
     let xy = |(r, p): (f64, f64)| [r * p.cos(), r * p.sin()];
-    let too_big = || ("root_fillet", "the root fillet does not fit; use a smaller one".to_string());
+    let too_big = || ("root_fillet", "Уменьшите радиус скругления у корня зуба".to_string());
     for i in 0..flank.len().saturating_sub(1).min(8) {
         let (a, b) = (xy(flank[i]), xy(flank[i + 1]));
         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
@@ -300,14 +300,14 @@ fn land(out: &mut Vec<[f64; 2]>, r: f64, a0: f64, a1: f64) {
 /// `rotation`, joined by tip and root lands. Counter-clockwise; last point not repeated.
 pub fn assemble(teeth: u32, flank: &[(f64, f64)], rotation: f64) -> Result<Vec<[f64; 2]>, (&'static str, String)> {
     let (Some(&(r_root, psi_root)), Some(&(r_tip, psi_tip))) = (flank.first(), flank.last()) else {
-        return Err(("flank_points", "a flank needs points".into()));
+        return Err(("flank_points", "Недостаточно точек на боковой стороне зуба".into()));
     };
     let step = 2.0 * PI / f64::from(teeth);
     if psi_tip <= 0.0 {
-        return Err(("teeth", "teeth come to a point at the tip circle".into()));
+        return Err(("teeth", "Зубья заостряются на окружности вершин".into()));
     }
     if 2.0 * psi_root >= step {
-        return Err(("teeth", "no gap is left between teeth at the root circle".into()));
+        return Err(("teeth", "На окружности впадин нет промежутка между зубьями".into()));
     }
     let pt = |r: f64, a: f64| [r * a.cos(), r * a.sin()];
     let mut out = Vec::new();
@@ -354,10 +354,10 @@ impl BevelGear {
     pub fn validate(&self) -> Result<(), (&'static str, String)> {
         self.spur(self.teeth).validate()?;
         if !(MIN_TEETH..=MAX_TEETH).contains(&self.mate_teeth) {
-            return Err(("mate_teeth", format!("must be {MIN_TEETH}..={MAX_TEETH}")));
+            return Err(("mate_teeth", format!("Допустимый диапазон: {MIN_TEETH}…{MAX_TEETH}")));
         }
         if !(self.face_width.is_finite() && self.face_width >= 0.0 && self.face_width <= self.cone_distance() / 2.0) {
-            return Err(("face_width", format!("must be 0 (automatic) up to {:.3} mm, half the cone distance", self.cone_distance() / 2.0)));
+            return Err(("face_width", format!("Введите 0 для автоматического расчёта или ширину до {:.3} мм (половины конусного расстояния)", self.cone_distance() / 2.0)));
         }
         Ok(())
     }
@@ -442,22 +442,22 @@ pub struct Worm {
 impl Worm {
     pub fn validate(&self) -> Result<(), (&'static str, String)> {
         if !(1..=6).contains(&self.starts) {
-            return Err(("starts", "must be 1..=6".into()));
+            return Err(("starts", "Допустимый диапазон: 1…6".into()));
         }
         if !(self.module.is_finite() && self.module >= 0.1 && self.module <= 50.0) {
-            return Err(("module", "must be 0.1..=50 mm".into()));
+            return Err(("module", "Допустимый диапазон: 0.1…50 мм".into()));
         }
         if !(self.diameter_factor.is_finite() && (5.0..=30.0).contains(&self.diameter_factor)) {
-            return Err(("diameter_factor", "must be 5..=30".into()));
+            return Err(("diameter_factor", "Допустимый диапазон: 5…30".into()));
         }
         if !(self.pressure_angle.is_finite() && (10.0..=30.0).contains(&self.pressure_angle)) {
-            return Err(("pressure_angle", "must be 10..=30 degrees".into()));
+            return Err(("pressure_angle", "Допустимый диапазон: 10…30°".into()));
         }
         if !(self.backlash.is_finite() && self.backlash >= 0.0 && self.backlash < self.module / 2.0) {
-            return Err(("backlash", "must be at least 0 and smaller than half the module".into()));
+            return Err(("backlash", "Боковой зазор должен быть неотрицательным и меньше половины модуля".into()));
         }
         if !(2..=40).contains(&self.flank_points) {
-            return Err(("flank_points", "must be 2..=40".into()));
+            return Err(("flank_points", "Допустимый диапазон: 2…40".into()));
         }
         Ok(())
     }
@@ -487,7 +487,7 @@ impl Worm {
         // Axial tooth thickness at radius r; its angular half-width is π·t / lead.
         let t = |r: f64| PI * self.module / 2.0 - self.backlash - 2.0 * (r - c.pitch) * tan_a;
         if t(c.tip) <= 0.0 || PI * self.module - t(c.root) <= 0.0 {
-            return Err(("pressure_angle", "the thread comes to a point; use a smaller pressure angle".into()));
+            return Err(("pressure_angle", "Виток заостряется. Уменьшите угол профиля".into()));
         }
         let lead = self.lead();
         let psi = |r: f64| PI * t(r) / lead;
@@ -564,24 +564,24 @@ impl Hypoid {
     pub fn validate(&self) -> Result<(), (&'static str, String)> {
         for (f, z) in [("gear_teeth", self.gear_teeth), ("pinion_teeth", self.pinion_teeth)] {
             if !(MIN_TEETH..=MAX_TEETH).contains(&z) {
-                return Err((f, format!("must be {MIN_TEETH}..={MAX_TEETH}")));
+                return Err((f, format!("Допустимый диапазон: {MIN_TEETH}…{MAX_TEETH}")));
             }
         }
         if self.pinion_teeth > self.gear_teeth {
-            return Err(("pinion_teeth", "must not exceed gear_teeth".into()));
+            return Err(("pinion_teeth", "Число зубьев шестерни не должно превышать число зубьев колеса".into()));
         }
         if !(self.spiral_angle.is_finite() && (0.0..=45.0).contains(&self.spiral_angle)) {
-            return Err(("spiral_angle", "must be 0..=45 degrees".into()));
+            return Err(("spiral_angle", "Допустимый диапазон: 0…45°".into()));
         }
         if !(self.module.is_finite() && self.module >= 0.1 && self.module <= 50.0) {
-            return Err(("module", "must be 0.1..=50 mm".into()));
+            return Err(("module", "Допустимый диапазон: 0.1…50 мм".into()));
         }
         let r2 = self.module * f64::from(self.gear_teeth) / 2.0;
         if !(self.offset.is_finite() && self.offset >= 0.0 && self.offset <= 0.25 * 2.0 * r2) {
-            return Err(("offset", format!("must be 0..={:.3} mm, a quarter of the gear's pitch diameter", 0.5 * r2)));
+            return Err(("offset", format!("Допустимый диапазон: 0…{:.3} мм, четверть делительного диаметра колеса", 0.5 * r2)));
         }
         if self.pinion_spiral().to_degrees() > 55.0 {
-            return Err(("offset", "makes the pinion's spiral angle over 55 degrees; use a smaller offset or spiral angle".into()));
+            return Err(("offset", "Угол спирали шестерни превышает 55°. Уменьшите смещение или угол спирали".into()));
         }
         Ok(())
     }
@@ -651,22 +651,22 @@ pub struct InternalGear {
 impl InternalGear {
     pub fn validate(&self) -> Result<(), (&'static str, String)> {
         if !(12..=300).contains(&self.teeth) {
-            return Err(("teeth", "must be 12..=300".into()));
+            return Err(("teeth", "Допустимый диапазон: 12…300".into()));
         }
         if !(self.module.is_finite() && self.module >= 0.1 && self.module <= 50.0) {
-            return Err(("module", "must be 0.1..=50 mm".into()));
+            return Err(("module", "Допустимый диапазон: 0.1…50 мм".into()));
         }
         if !(self.pressure_angle.is_finite() && (14.5..=30.0).contains(&self.pressure_angle)) {
-            return Err(("pressure_angle", "must be 14.5..=30 degrees".into()));
+            return Err(("pressure_angle", "Допустимый диапазон: 14.5…30°".into()));
         }
         if !(self.backlash.is_finite() && self.backlash >= 0.0 && self.backlash < self.module / 2.0) {
-            return Err(("backlash", "must be at least 0 and smaller than half the module".into()));
+            return Err(("backlash", "Боковой зазор должен быть неотрицательным и меньше половины модуля".into()));
         }
         if !(2..=40).contains(&self.flank_points) {
-            return Err(("flank_points", "must be 2..=40".into()));
+            return Err(("flank_points", "Допустимый диапазон: 2…40".into()));
         }
         if !(self.rim.is_finite() && self.rim > 0.0 && self.rim <= 10_000.0) {
-            return Err(("rim", "must be more than 0 and at most 10000 mm".into()));
+            return Err(("rim", "Значение должно быть больше нуля и не превышать 10 000 мм".into()));
         }
         Ok(())
     }
@@ -694,9 +694,9 @@ impl InternalGear {
         let spaces = Circles { pitch: c.pitch, base: c.base, tip: c.root, root: c.tip };
         let half_space = (PI * self.module / 2.0 + self.backlash) / (2.0 * c.pitch);
         let flank = involute_flank(&spaces, self.pressure_angle.to_radians(), half_space, self.flank_points as usize)
-            .map_err(|_| ("teeth", "the tooth spaces close at the root; use a smaller pressure angle".to_string()))?;
+            .map_err(|_| ("teeth", "Впадины между зубьями смыкаются у корня. Уменьшите угол профиля".to_string()))?;
         assemble(self.teeth, &flank, rotation + PI / f64::from(self.teeth))
-            .map_err(|(_, r)| ("teeth", format!("the ring's teeth do not fit: {r}")))
+            .map_err(|(_, r)| ("teeth", format!("Не удалось построить зубья венца: {r}")))
     }
 
     /// Fewest teeth difference to a spur pinion that avoids tip interference, the usual rule of
@@ -772,18 +772,18 @@ impl Planetary {
     pub fn validate(&self) -> Result<(), (&'static str, String)> {
         self.spur(self.sun_teeth).validate().map_err(|(_, r)| ("sun_teeth", r))?;
         self.spur(self.planet_teeth).validate().map_err(|(_, r)| ("planet_teeth", r))?;
-        self.ring().validate().map_err(|(f, r)| if f == "teeth" { ("planet_teeth", format!("ring: {r}")) } else { (f, r) })?;
+        self.ring().validate().map_err(|(f, r)| if f == "teeth" { ("planet_teeth", format!("Венец: {r}")) } else { (f, r) })?;
         if !(2..=12).contains(&self.planets) {
-            return Err(("planets", "must be 2..=12".into()));
+            return Err(("planets", "Допустимый диапазон: 2…12".into()));
         }
         if self.mods.shift != 0.0 {
-            return Err(("profile_shift", "must be 0 in a planetary set".into()));
+            return Err(("profile_shift", "Для планетарной передачи смещение профиля должно быть равно нулю".into()));
         }
         if (self.sun_teeth + self.ring_teeth()) % self.planets != 0 {
             return Err((
                 "planets",
                 format!(
-                    "{} planets cannot be spaced evenly: sun + ring teeth ({}) must divide by the number of planets",
+                    "Невозможно равномерно разместить сателлиты в количестве {}. Сумма чисел зубьев солнечного колеса и венца ({}) должна делиться на число сателлитов",
                     self.planets,
                     self.sun_teeth + self.ring_teeth()
                 ),
@@ -793,7 +793,7 @@ impl Planetary {
         let gap = 2.0 * self.carrier_radius() * (PI / f64::from(self.planets)).sin();
         let tip = 2.0 * self.spur(self.planet_teeth).circles().tip;
         if gap <= tip + 0.5 * self.module {
-            return Err(("planets", format!("{} planets of {} teeth collide; use fewer or smaller planets", self.planets, self.planet_teeth)));
+            return Err(("planets", format!("Сателлиты (количество {}, зубьев на каждом {}) пересекаются. Уменьшите количество сателлитов или число зубьев", self.planets, self.planet_teeth)));
         }
         Ok(())
     }
@@ -844,17 +844,17 @@ impl CycloidalGear {
     pub fn validate(&self) -> Result<(), (&'static str, String)> {
         for (f, z) in [("teeth", self.teeth), ("mate_teeth", self.mate_teeth)] {
             if !(MIN_TEETH..=300).contains(&z) {
-                return Err((f, format!("must be {MIN_TEETH}..=300")));
+                return Err((f, format!("Допустимый диапазон: {MIN_TEETH}…300")));
             }
         }
         if !(self.module.is_finite() && self.module >= 0.1 && self.module <= 50.0) {
-            return Err(("module", "must be 0.1..=50 mm".into()));
+            return Err(("module", "Допустимый диапазон: 0.1…50 мм".into()));
         }
         if !(self.backlash.is_finite() && self.backlash >= 0.0 && self.backlash < self.module / 2.0) {
-            return Err(("backlash", "must be at least 0 and smaller than half the module".into()));
+            return Err(("backlash", "Боковой зазор должен быть неотрицательным и меньше половины модуля".into()));
         }
         if !(2..=40).contains(&self.flank_points) {
-            return Err(("flank_points", "must be 2..=40".into()));
+            return Err(("flank_points", "Допустимый диапазон: 2…40".into()));
         }
         Ok(())
     }
@@ -938,21 +938,21 @@ pub struct CycloidalDrive {
 impl CycloidalDrive {
     pub fn validate(&self) -> Result<(), (&'static str, String)> {
         if !(4..=60).contains(&self.pins) {
-            return Err(("pins", "must be 4..=60".into()));
+            return Err(("pins", "Допустимый диапазон: 4…60".into()));
         }
         if !(self.pin_circle.is_finite() && self.pin_circle >= 5.0 && self.pin_circle <= 5000.0) {
-            return Err(("pin_circle_diameter", "must be 10..=10000 mm".into()));
+            return Err(("pin_circle_diameter", "Допустимый диапазон: 10…10000 мм".into()));
         }
         let gap = 2.0 * self.pin_circle * (PI / f64::from(self.pins)).sin();
         if !(self.pin_radius.is_finite() && self.pin_radius > 0.0 && 2.0 * self.pin_radius < 0.8 * gap) {
-            return Err(("pin_diameter", format!("must be more than 0 and less than {:.3} mm, so the pins do not touch", 0.8 * gap)));
+            return Err(("pin_diameter", format!("Чтобы цевки не соприкасались, их диаметр должен быть больше нуля и меньше {:.3} мм", 0.8 * gap)));
         }
         let e_max = self.pin_circle / f64::from(self.pins);
         if !(self.eccentricity.is_finite() && self.eccentricity > 0.0 && self.eccentricity < e_max) {
-            return Err(("eccentricity", format!("must be more than 0 and less than {e_max:.3} mm (pin circle radius / pins)")));
+            return Err(("eccentricity", format!("Эксцентриситет должен быть больше нуля и меньше {e_max:.3} мм (радиуса окружности центров цевок, делённого на их число)")));
         }
         if !(8..=200).contains(&self.lobe_points) {
-            return Err(("lobe_points", "must be 8..=200".into()));
+            return Err(("lobe_points", "Допустимый диапазон: 8…200".into()));
         }
         Ok(())
     }
@@ -980,7 +980,7 @@ impl CycloidalDrive {
             let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
             let d = (b[1].atan2(b[0]) - a[1].atan2(a[0]) + PI).rem_euclid(2.0 * PI) - PI;
             if d <= 0.0 {
-                return Err(("pin_diameter", "the disc outline folds over itself; use smaller pins or less eccentricity".into()));
+                return Err(("pin_diameter", "Контур диска пересекает сам себя. Уменьшите диаметр цевок или эксцентриситет".into()));
             }
         }
         Ok(pts)
@@ -1033,19 +1033,19 @@ pub const MAX_RACK_TEETH: u32 = 500;
 impl Rack {
     pub fn validate(&self) -> Result<(), (&'static str, String)> {
         if !(1..=MAX_RACK_TEETH).contains(&self.teeth) {
-            return Err(("teeth", format!("must be 1..={MAX_RACK_TEETH}")));
+            return Err(("teeth", format!("Допустимый диапазон: 1…{MAX_RACK_TEETH}")));
         }
         if !(self.module.is_finite() && self.module >= 0.1 && self.module <= 50.0) {
-            return Err(("module", "must be 0.1..=50 mm".into()));
+            return Err(("module", "Допустимый диапазон: 0.1…50 мм".into()));
         }
         if !(self.pressure_angle.is_finite() && (10.0..=30.0).contains(&self.pressure_angle)) {
-            return Err(("pressure_angle", "must be 10..=30 degrees".into()));
+            return Err(("pressure_angle", "Допустимый диапазон: 10…30°".into()));
         }
         if !(self.backlash.is_finite() && self.backlash >= 0.0 && self.backlash < self.module / 2.0) {
-            return Err(("backlash", "must be at least 0 and smaller than half the module".into()));
+            return Err(("backlash", "Боковой зазор должен быть неотрицательным и меньше половины модуля".into()));
         }
         if !(self.back.is_finite() && self.back > 0.0 && self.back <= 10_000.0) {
-            return Err(("back", "must be more than 0 and at most 10000 mm".into()));
+            return Err(("back", "Значение должно быть больше нуля и не превышать 10 000 мм".into()));
         }
         Ok(())
     }
@@ -1074,7 +1074,7 @@ impl Rack {
         let (tip, root) = (m, -1.25 * m);
         let (s_tip, s_root) = (half(tip), half(root));
         if s_tip <= 0.0 || 2.0 * s_root >= self.pitch() {
-            return Err(("pressure_angle", "the teeth come to a point or close the gaps; use a smaller pressure angle".into()));
+            return Err(("pressure_angle", "Зубья заостряются или перекрывают впадины. Уменьшите угол профиля".into()));
         }
         let bottom = root - self.back;
         let mut out = vec![[self.length(), bottom], [self.length(), root]];

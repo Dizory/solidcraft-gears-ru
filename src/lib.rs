@@ -12,7 +12,8 @@ use std::f64::consts::PI;
 #[derive(Debug)]
 pub enum Failure {
     Input(&'static str, String),
-    Command(String, String),
+    #[cfg(target_arch = "wasm32")]
+    Host(component::craft::plugin::types::PluginError),
     Cancelled,
 }
 
@@ -26,7 +27,7 @@ pub trait Host {
 fn num(params: &Value, key: &'static str, default: f64) -> Result<f64, Failure> {
     match params.get(key) {
         None | Some(Value::Null) => Ok(default),
-        Some(v) => v.as_f64().filter(|x| x.is_finite()).ok_or_else(|| Failure::Input(key, "must be a number".into())),
+        Some(v) => v.as_f64().filter(|x| x.is_finite()).ok_or_else(|| Failure::Input(key, "Введите число".into())),
     }
 }
 
@@ -36,7 +37,7 @@ fn int(params: &Value, key: &'static str, default: u32) -> Result<u32, Failure> 
         Some(v) => v
             .as_u64()
             .and_then(|x| u32::try_from(x).ok())
-            .ok_or_else(|| Failure::Input(key, "must be a whole number".into())),
+            .ok_or_else(|| Failure::Input(key, "Введите целое неотрицательное число".into())),
     }
 }
 
@@ -108,7 +109,7 @@ fn common(params: &Value) -> Result<Common, Failure> {
         "XY" => "XY",
         "XZ" => "XZ",
         "YZ" => "YZ",
-        _ => return Err(Failure::Input("plane", "must be XY, XZ or YZ".into())),
+        _ => return Err(Failure::Input("plane", "Выберите плоскость XY, XZ или YZ".into())),
     };
     Ok(Common {
         plane,
@@ -123,7 +124,7 @@ fn length(params: &Value, key: &'static str, default: f64) -> Result<f64, Failur
     if v > 0.0 && v <= 10_000.0 {
         Ok(v)
     } else {
-        Err(Failure::Input(key, "must be more than 0 and at most 10000 mm".into()))
+        Err(Failure::Input(key, "Значение должно быть больше нуля и не превышать 10 000 мм".into()))
     }
 }
 
@@ -132,14 +133,14 @@ fn hand(params: &Value) -> Result<bool, Failure> {
     match params.get("hand").and_then(Value::as_str).unwrap_or("right") {
         "right" => Ok(true),
         "left" => Ok(false),
-        _ => Err(Failure::Input("hand", "must be right or left".into())),
+        _ => Err(Failure::Input("hand", "Выберите правое или левое направление".into())),
     }
 }
 
 fn check_bore(bore: f64, root_radius: f64) -> Result<(), Failure> {
     let max = 2.0 * root_radius * 0.9;
     if bore < 0.0 || bore >= max {
-        return Err(Failure::Input("bore", format!("must be 0 (none) or less than {max:.3} mm")));
+        return Err(Failure::Input("bore", format!("Введите 0 для построения без отверстия или диаметр меньше {max:.3} мм")));
     }
     Ok(())
 }
@@ -238,7 +239,7 @@ fn helix(params: &Value) -> Result<f64, Failure> {
     if beta.is_finite() && beta > 0.0 && beta <= 45.0 {
         Ok(beta)
     } else {
-        Err(Failure::Input("helix_angle", "must be more than 0 and at most 45 degrees".into()))
+        Err(Failure::Input("helix_angle", "Угол должен быть больше нуля и не превышать 45°".into()))
     }
 }
 
@@ -258,7 +259,7 @@ fn describe(g: &SpurGear, name: &str) -> Value {
         "centre_distance_note": "two meshing gears sit (z1 + z2) * transverse module / 2 apart",
         "warnings": if undercut {
             vec![format!(
-                "{} teeth is below {:.1}: a real cut gear would be undercut; this profile is not. A profile shift of {:.3} avoids it",
+                "Число зубьев {} ниже предела подрезания {:.1}. Модель не учитывает подрезание при нарезании. Избежать его позволяет коэффициент смещения {:.3}",
                 g.teeth,
                 g.min_teeth_without_undercut(),
                 g.shift_to_avoid_undercut()
@@ -323,7 +324,7 @@ pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, F
             let thickness = length(params, "thickness", 10.0)?;
             let crown0 = if kind == Kind::Spur { num(params, "crowning", 0.0)? } else { 0.0 };
             if !(crown0.is_finite() && crown0 >= 0.0 && crown0 <= 0.1 * g.module) {
-                return Err(Failure::Input("crowning", format!("must be 0..={:.3} mm (0.1 × module)", 0.1 * g.module)));
+                return Err(Failure::Input("crowning", format!("Допустимый диапазон: 0…{:.3} мм (0.1 × модуля)", 0.1 * g.module)));
             }
             let first = SpurGear { backlash: g.backlash + crown_thinning(crown0, 0.0, thickness), ..g.clone() };
             let pts = first.profile().map_err(profile_err)?;
@@ -464,7 +465,7 @@ pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, F
                 let (pts, centre) = r.pinion_in_mesh(&g, r.teeth / 2).map_err(profile_err)?;
                 let bore = num(params, "pinion_bore", 0.0)?;
                 check_bore(bore, g.circles().root).map_err(|_| {
-                    Failure::Input("pinion_bore", format!("must be 0 (none) or less than {:.3} mm", 1.8 * g.circles().root))
+                    Failure::Input("pinion_bore", format!("Введите 0 для построения без отверстия или диаметр меньше {:.3} мм", 1.8 * g.circles().root))
                 })?;
                 Some((g, pts, centre, bore))
             } else {
@@ -517,13 +518,13 @@ pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, F
             let build_pinion = match params.get("member").and_then(Value::as_str).unwrap_or("gear") {
                 "gear" => false,
                 "pinion" => true,
-                _ => return Err(Failure::Input("member", "must be gear or pinion".into())),
+                _ => return Err(Failure::Input("member", "Выберите колесо или шестерню".into())),
             };
             // `hand` is the pinion's; the gear takes the other hand.
             let pinion_right = match params.get("hand").and_then(Value::as_str).unwrap_or("left") {
                 "right" => true,
                 "left" => false,
-                _ => return Err(Failure::Input("hand", "must be right or left".into())),
+                _ => return Err(Failure::Input("hand", "Выберите правое или левое направление".into())),
             };
             let (gear, pinion) = h.members().map_err(profile_err)?;
             let (m, right) = if build_pinion { (&pinion, pinion_right) } else { (&gear, !pinion_right) };
@@ -592,12 +593,12 @@ pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, F
             let mut warnings = Vec::new();
             if pinion_teeth > 0 && g.teeth < pinion_teeth + g.min_difference() {
                 warnings.push(format!(
-                    "a {pinion_teeth}-tooth pinion is within {} teeth of this ring: expect tip interference",
+                    "Шестерня с числом зубьев {pinion_teeth} отличается от венца всего на {} зубьев. Возможна интерференция вершин зубьев",
                     g.min_difference()
                 ));
             }
             if gc.tip < gc.base {
-                warnings.push("the ring's tooth tips lie inside the base circle, so their last part is radial, not involute".to_string());
+                warnings.push("Вершины зубьев венца лежат внутри основной окружности. У вершины профиль переходит в радиальный отрезок".to_string());
             }
             Ok(json!({
                 "body": name,
@@ -664,7 +665,7 @@ pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, F
             let warnings: Vec<String> = [p.sun_teeth, p.planet_teeth]
                 .iter()
                 .filter(|&&t| f64::from(t) < limit)
-                .map(|t| format!("{t} teeth is below the undercut limit ({limit:.1}): real cut gears would be undercut; these profiles are not"))
+                .map(|t| format!("Число зубьев {t} ниже предела подрезания ({limit:.1}). Модель не учитывает подрезание при нарезании"))
                 .collect();
             Ok(json!({
                 "bodies": bodies,
@@ -692,7 +693,7 @@ pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, F
             let both = match params.get("build").and_then(Value::as_str).unwrap_or("both") {
                 "both" => true,
                 "gear" => false,
-                _ => return Err(Failure::Input("build", "must be both or gear".into())),
+                _ => return Err(Failure::Input("build", "Выберите пару колёс или одно колесо".into())),
             };
             let thickness = length(params, "thickness", 6.0)?;
             let ((gear_pts, _), (mate_pts, mate_centre)) = g.pair().map_err(profile_err)?;
@@ -747,7 +748,7 @@ pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, F
             let inner = disc.iter().map(|p| p[0].hypot(p[1])).fold(f64::MAX, f64::min);
             let disc_bore = num(params, "disc_bore", 0.0)?;
             if !(disc_bore >= 0.0 && disc_bore < 2.0 * inner - 4.0) {
-                return Err(Failure::Input("disc_bore", format!("must be 0 (none) or less than {:.3} mm", 2.0 * inner - 4.0)));
+                return Err(Failure::Input("disc_bore", format!("Введите 0 для построения без отверстия или диаметр меньше {:.3} мм", 2.0 * inner - 4.0)));
             }
             let holes = int(params, "output_holes", 0)?;
             let out_pin = num(params, "output_pin_diameter", 5.0)?;
@@ -755,10 +756,10 @@ pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, F
             let hole_d = out_pin + 2.0 * e;
             if holes > 0 {
                 if holes > 24 {
-                    return Err(Failure::Input("output_holes", "must be 0..=24".into()));
+                    return Err(Failure::Input("output_holes", "Допустимый диапазон: 0…24".into()));
                 }
                 if !(out_pin > 0.0) {
-                    return Err(Failure::Input("output_pin_diameter", "must be more than 0".into()));
+                    return Err(Failure::Input("output_pin_diameter", "Введите значение больше нуля".into()));
                 }
                 let fits = out_circle - hole_d / 2.0 > disc_bore / 2.0 + 1.0
                     && out_circle + hole_d / 2.0 < inner - 1.0
@@ -766,7 +767,7 @@ pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, F
                 if !fits {
                     return Err(Failure::Input(
                         "output_holes",
-                        format!("{holes} holes of {hole_d:.3} mm (output pin + 2 × eccentricity) do not fit on a {:.3} mm circle in this disc", 2.0 * out_circle),
+                        format!("Отверстия (количество {holes}, диаметр {hole_d:.3} мм) не помещаются в диске на окружности диаметром {:.3} мм", 2.0 * out_circle),
                     ));
                 }
             }
@@ -826,7 +827,7 @@ pub fn build(host: &mut dyn Host, kind: Kind, params: &Value) -> Result<Value, F
             let len = length(params, "length", 6.0 * PI * w.module)?;
             let turns = len / lead;
             if turns > 40.0 {
-                return Err(Failure::Input("length", format!("must be at most 40 turns of the thread ({:.1} mm)", 40.0 * lead)));
+                return Err(Failure::Input("length", format!("Длина не должна превышать 40 витков ({:.1} мм)", 40.0 * lead)));
             }
             let sign = if right { 1.0 } else { -1.0 };
             // A sweep twists at most four turns: build longer worms from joined sections.
@@ -936,8 +937,8 @@ mod component {
     wit_bindgen::generate!({ world: "command-plugin", path: "wit" });
 
     use super::{Failure, Host};
-    use craft::plugin::types::{CommandFailure, FieldFailure, PluginError};
-    use craft::plugin::{commands, control, log};
+    use craft::plugin::types::{FieldFailure, PluginError};
+    use craft::plugin::{commands, control};
     use serde_json::Value;
 
     struct Wasm;
@@ -945,7 +946,7 @@ mod component {
         fn run(&mut self, command: &str, args: Value) -> Result<Value, Failure> {
             match commands::run(command, &args.to_string()) {
                 Ok(text) => Ok(serde_json::from_str(&text).unwrap_or(Value::Null)),
-                Err(e) => Err(Failure::Command(command.to_string(), format!("{e:?}"))),
+                Err(error) => Err(Failure::Host(error)),
             }
         }
         fn progress(&mut self, fraction: f32, message: &str) {
@@ -960,20 +961,17 @@ mod component {
     impl exports::craft::plugin::entry::Guest for Plugin {
         fn execute(entry: String, params: String) -> Result<String, PluginError> {
             let Some(kind) = super::Kind::from_entry(&entry) else {
-                return Err(PluginError::InvalidInput(FieldFailure { field: "entry".into(), reason: format!("unknown entry {entry}") }));
+                return Err(PluginError::InvalidInput(FieldFailure { field: "entry".into(), reason: format!("Неизвестная команда {entry}") }));
             };
             let params: Value = serde_json::from_str(&params).map_err(|e| {
-                PluginError::InvalidInput(FieldFailure { field: "params".into(), reason: e.to_string() })
+                PluginError::InvalidInput(FieldFailure { field: "params".into(), reason: format!("Некорректный JSON параметров (строка {}, столбец {})", e.line(), e.column()) })
             })?;
             match super::build(&mut Wasm, kind, &params) {
                 Ok(v) => Ok(v.to_string()),
                 Err(Failure::Input(field, reason)) => {
                     Err(PluginError::InvalidInput(FieldFailure { field: field.into(), reason }))
                 }
-                Err(Failure::Command(command, reason)) => {
-                    log::log(log::Level::Error, &format!("{command} failed: {reason}"));
-                    Err(PluginError::CommandFailed(CommandFailure { command, reason }))
-                }
+                Err(Failure::Host(error)) => Err(error),
                 Err(Failure::Cancelled) => Err(PluginError::Cancelled),
             }
         }
@@ -1299,7 +1297,7 @@ mod tests {
         let mut h = Fake::default();
         let out = build(&mut h, Kind::Spur, &json!({"teeth": 10})).unwrap();
         let w = out["warnings"][0].as_str().unwrap();
-        assert!(w.contains("profile shift of 0.415"), "{w}");
+        assert!(w.contains("коэффициент смещения 0.415"), "{w}");
         let mut h = Fake::default();
         let out = build(&mut h, Kind::Spur, &json!({"teeth": 10, "profile_shift": 0.45})).unwrap();
         assert!(out["warnings"].as_array().unwrap().is_empty());
